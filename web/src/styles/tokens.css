@@ -1,0 +1,68 @@
+:root {
+  /* Editorial Warm Paper Palette */
+  --bg-app: #f6f5f1;
+  --bg-sidebar: #eeede7;
+  --bg-surface: #ffffff;
+  --bg-elevated: rgba(246, 245, 241, 0.88);
+  --bg-subtle: #e9e7e0;
+  --bg-hover: rgba(24, 24, 22, 0.055);
+  --bg-active: rgba(24, 24, 22, 0.095);
+
+  /* Hairlines & Borders */
+  --border-hairline: rgba(24, 24, 22, 0.085);
+  --border-strong: rgba(24, 24, 22, 0.16);
+
+  /* Warm Ink Typography */
+  --text-primary: #171715;
+  --text-secondary: #5c5b55;
+  --text-muted: #8a8880;
+
+  /* Semantic Accents */
+  --accent: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.1);
+  --gold: #b45309;
+  --gold-soft: rgba(180, 83, 9, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger-muted: #f87171;
+  --success: #15803d;
+  --success-soft: rgba(21, 128, 61, 0.12);
+
+  /* Darkroom Surface Tokens */
+  --dark-bg: #0d0d0c;
+  --dark-surface: #171715;
+  --dark-border: rgba(255, 255, 255, 0.1);
+
+  /* Radii & Elevation */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 2px 8px rgba(18, 18, 16, 0.05);
+  --shadow-md: 0 10px 30px rgba(18, 18, 16, 0.1);
+  --shadow-lg: 0 24px 60px rgba(18, 18, 16, 0.18);
+
+  /* Shell Geometry */
+  --sidebar-width: 236px;
+  --sidebar-collapsed-width: 64px;
+  --header-height: 56px;
+  --toast-bottom-offset: 24px;
+
+  /* Motion Curves */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Global Z-Index Ladder */
+  --z-header: 30;
+  --z-sidebar-backdrop: 38;
+  --z-sidebar: 40;
+  --z-dock: 45;
+  --z-popover: 60;
+  --z-sheet: 68;
+  --z-lightbox: 70;
+  --z-modal-similar: 75;
+  --z-comparison: 78;
+  --z-modal-top: 82;
+  --z-dropzone: 90;
+  --z-toast: 95;
+}

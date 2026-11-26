@@ -36,7 +36,7 @@ import {
 } from "../core/workspace";
 import { AspectRatioGlyph, LiveRingsIcon, TimelineCrosshairIcon } from "./Icons";
 import { AssetAlbumBadges } from "./AssetAlbumBadges";
-import { useCompactViewer, whenPageScrollUnlocked } from "../core/photo-view";
+import { useCompactShell, whenPageScrollUnlocked } from "../core/photo-view";
 import { MotionPresence } from "../core/motion";
 
 // ============================================================================
@@ -171,7 +171,7 @@ function captureGridSnapshot(container: HTMLDivElement): FlipCaptureSnapshot {
 
 export function useGridDisplayPreferences() {
   const [density, setDensity] = useState(loadSavedZoomPreference);
-  const mobile = useCompactViewer();
+  const mobile = useCompactShell();
   const maxZoom = maxZoomStep(mobile ? density.mobileBaseline : density.baseline, mobile);
   const zoom = Math.min(density.zoom, maxZoom);
   const desktopColumnSteps = DESKTOP_COLUMN_OFFSETS.map((offset) =>

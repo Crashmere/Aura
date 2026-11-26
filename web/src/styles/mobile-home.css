@@ -1,8 +1,3 @@
-.mobile-header-actions,
-.mobile-sidebar-close {
-  display: none;
-}
-
 .dock-secondary-actions { display: contents; }
 
 @keyframes mobile-sheet-in {
@@ -13,7 +8,7 @@
 .mobile-sheet-scrim {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: flex-end;
   background: rgba(18, 18, 16, 0.38);
@@ -50,50 +45,7 @@
 .mobile-view-actions, .mobile-batch-actions { display: grid; gap: 8px; }
 .mobile-view-actions:not(:empty) { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-hairline); }
 
-@media (max-width: 900px), (pointer: coarse) {
-  .aura-main { margin-left: 0; }
-  .aura-sidebar { transform: translateX(-100%); height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
-  .aura-sidebar.is-open { transform: translateX(0); }
-  .mobile-sidebar-backdrop { position: fixed; inset: 0; z-index: 38; background: rgba(0, 0, 0, 0.4); }
-  .mobile-sidebar-close { display: inline-flex; position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 8px; }
-  .nav-item { min-height: 44px; }
-  .sidebar-upload-pill { min-height: 44px; }
-
-  /* Flatten the command wrapper so only the title row remains sticky. */
-  .aura-command-region, .aura-header { display: contents; }
-  .header-left {
-    position: sticky;
-    top: 0;
-    z-index: 30;
-    flex: none;
-    gap: 8px;
-    min-height: calc(60px + env(safe-area-inset-top));
-    padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
-    background: var(--bg-elevated);
-    backdrop-filter: blur(16px);
-  }
-  .header-title-block, .album-breadcrumb { flex: 1; min-width: 0; }
-  .header-title-block h1, .album-breadcrumb h1 { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .header-subtitle { display: none; }
-  .mobile-menu-trigger { display: inline-flex; flex-shrink: 0; }
-  .mobile-header-actions { display: flex; gap: 6px; flex-shrink: 0; }
-  .mobile-header-actions .btn { font-size: 13px; padding: 0 10px; gap: 5px; }
-  .header-controls {
-    flex: none;
-    flex-wrap: nowrap;
-    gap: 6px;
-    padding: 0 max(12px, env(safe-area-inset-right)) 3px max(12px, env(safe-area-inset-left));
-    background: var(--bg-elevated);
-    border-bottom: 1px solid var(--border-hairline);
-  }
-  .header-controls:empty { display: none; }
-  .header-search { width: auto; flex: 1; min-width: 0; height: 44px; }
-  .header-search > svg { flex-shrink: 0; }
-  .header-search input { font-size: 16px; min-width: 0; }
-  .header-search button { width: 44px; height: 44px; flex-shrink: 0; }
-  .header-controls > .btn { flex-shrink: 0; font-size: 13px; padding: 0 10px; gap: 5px; }
-  .btn, .icon-btn { min-height: 44px; }
-  .icon-btn { min-width: 44px; }
+@media (max-width: 900px) {
   .is-selecting .header-controls, .is-selecting .active-filters-strip { display: none; }
   .active-filters-strip { flex-wrap: nowrap; overflow-x: auto; padding: 4px 12px; }
   .active-filters-strip button { flex-shrink: 0; min-height: 44px; }
@@ -133,11 +85,13 @@
   .dock-summary { font-size: 12px; }
   .dock-summary button, .dock-secondary-actions, .dock-cancel { display: none; }
   .dock-buttons { flex-wrap: nowrap; gap: 6px; }
-  .dock-buttons > .btn { flex: 1 0 auto; font-size: 13px; padding: 0 8px; gap: 5px; white-space: nowrap; }
+  .dock-buttons > .btn { flex: 1 0 auto; min-height: 44px; font-size: 13px; padding: 0 8px; gap: 5px; white-space: nowrap; }
 
   .filter-panel { inset: auto 0 0; width: 100%; max-height: 88dvh; border-radius: 20px 20px 0 0; border: none; }
   .filter-panel form { max-height: 88dvh; }
   .filter-panel header { padding: 8px 12px 8px 18px; flex-shrink: 0; }
+  .filter-panel .btn, .filter-panel .icon-btn { min-height: 44px; }
+  .filter-panel .icon-btn { min-width: 44px; }
   .filter-panel-content { min-height: 0; max-height: none; padding: 16px; overscroll-behavior: contain; }
   .filter-panel footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); flex-shrink: 0; }
   .filter-field select, .filter-range input { height: 44px; font-size: 16px; min-width: 0; }

@@ -55,6 +55,14 @@ export function useCompactViewer() {
   }, () => compactQuery.matches);
 }
 
+const compactShellQuery = window.matchMedia("(max-width: 900px)");
+export function useCompactShell() {
+  return useSyncExternalStore(callback => {
+    compactShellQuery.addEventListener("change", callback);
+    return () => compactShellQuery.removeEventListener("change", callback);
+  }, () => compactShellQuery.matches);
+}
+
 export function zoomPhotoWithWheel(scale: number, event: WheelEvent, viewportHeight: number, maximum = 5) {
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewportHeight : 1);
   return Math.max(1, Math.min(maximum, scale * Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.002))));

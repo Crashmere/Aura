@@ -54,26 +54,6 @@
   border: 1px solid rgba(251, 191, 36, 0.35);
 }
 
-/* Toast Action Button */
-.aura-toast-action {
-  padding: 3px 9px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff !important;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background 0.15s ease, transform 0.15s var(--ease-spring);
-}
-
-.aura-toast-action:hover {
-  background: rgba(255, 255, 255, 0.26);
-}
-
-.aura-toast-action:active {
-  transform: scale(0.94);
-}
-
 /* ============================================================================
  * 1. Similar Workspace (Two-Tier Toolbar + Pair Card Grid)
  * ============================================================================ */
@@ -2449,13 +2429,6 @@
 
   .asm-act-btn:not(.is-primary) span {
     display: none;
-  }
-
-  .aura-toast {
-    left: 12px;
-    right: 12px;
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    justify-content: space-between;
   }
 }
 

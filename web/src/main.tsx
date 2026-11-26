@@ -9,32 +9,22 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowLeft,
-  CalendarDays,
-  CheckCheck,
+  CheckSquare,
   CloudUpload,
   Columns2,
-  FolderOpen,
   FolderMinus,
+  FolderOpen,
   FolderPlus,
   History,
   Images,
-  Layers,
   Layers3,
-  ListChecks,
   LoaderCircle,
-  Menu,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
-  SlidersHorizontal,
-  Sparkles,
   Trash2,
-  Video,
-  X,
+  MoreHorizontal,
 } from "lucide-react";
 import { formatByteSize, requestJson } from "./core/client";
 import {
@@ -46,7 +36,7 @@ import {
 } from "./core/importer";
 import { ConfirmPurgeModal, PurgeStatusBanner, usePurgeTracker } from "./core/purge-tracker";
 import { CollapsibleRegion, MotionPresence, prefersReducedMotion, useSlidingIndicator } from "./core/motion";
-import { useCompactViewer, usePageScrollLock } from "./core/photo-view";
+import { useCompactShell, usePageScrollLock } from "./core/photo-view";
 import type {
   AlbumGroup,
   AlbumItem,
@@ -70,7 +60,6 @@ import {
   resolveMonthBounds,
   serializeFilterParams,
   syncRouteToWindow,
-  VIEW_TITLES,
   WORKSPACE_MODULES,
   type WorkspaceRouteState,
 } from "./core/workspace";
@@ -92,8 +81,12 @@ import {
   type ComparisonSession,
   type SimilarQueryState,
 } from "./components/similar/types";
+import { AppHeader } from "./components/shell/AppHeader";
+import { AppSidebar } from "./components/shell/AppSidebar";
+import { DropImportOverlay } from "./components/shell/DropImportOverlay";
+import { GlobalToast, type ToastMessage } from "./components/shell/GlobalToast";
 import { ActiveFiltersBar, FilterSheet } from "./components/FilterSheet";
-import { ActionButton, LiveRingsIcon, RoundIconButton } from "./components/Icons";
+import { ActionButton } from "./components/Icons";
 import { ImportHubModal } from "./components/ImportHub";
 import { LightboxStudio } from "./components/LightboxStudio";
 import { PipelineTaskCenter } from "./components/PipelineCenter";
@@ -116,6 +109,7 @@ import "./styles/motion-studios.css";
 import "./styles/motion-viewer.css";
 import "./styles/mobile-media.css";
 import "./styles/mobile-home.css";
+import "./styles/shell.css";
 import "./styles/similar-studio.css";
 
 // ============================================================================
@@ -144,51 +138,40 @@ function installKeyboardFocusGuard(): void {
 installKeyboardFocusGuard();
 
 // ============================================================================
-// Navigation Icon Resolver
-// ============================================================================
-
-function ModuleIcon({ id }: { id: WorkspaceViewId }) {
-  switch (id) {
-    case "all":
-      return <Images size={17} />;
-    case "live":
-      return <LiveRingsIcon size={17} />;
-    case "videos":
-      return <Video size={17} />;
-    case "albums":
-      return <FolderOpen size={17} />;
-    case "automatic":
-      return <Layers size={17} />;
-    case "merged":
-      return <Layers3 size={17} />;
-    case "similar":
-      return <Sparkles size={17} />;
-    case "jobs":
-      return <ListChecks size={17} />;
-    case "trash":
-      return <Trash2 size={17} />;
-  }
-}
-
-// ============================================================================
 // Main Aura Application Shell
 // ============================================================================
+
+const SIDEBAR_COLLAPSED_KEY = "aura-sidebar-collapsed";
 
 function AuraApplication() {
   const [route, setRoute] = useState<WorkspaceRouteState>(readRouteFromWindow);
   const [searchDraft, setSearchDraft] = useState(route.query);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [monthRailOpen, setMonthRailOpen] = useState(false);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
-  const compact = useCompactViewer();
+  const [albumActionsSheetOpen, setAlbumActionsSheetOpen] = useState(false);
+  const [similarSelecting, setSimilarSelecting] = useState(false);
+  const [similarSelectedCount, setSimilarSelectedCount] = useState(0);
+  const [similarHasPairs, setSimilarHasPairs] = useState(false);
+  const [jobsRefreshToken, setJobsRefreshToken] = useState(0);
+  const [jobsBusy, setJobsBusy] = useState(false);
+  const compact = useCompactShell();
   usePageScrollLock(compact && mobileNavOpen);
   const monthRailRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   const monthRailAnchorRef = useRef<number | null>(null);
   const filterBtnRef = useRef<HTMLButtonElement>(null);
-  const navigationIndicator = useSlidingIndicator<HTMLElement>(route.view);
+  const prevScopeRef = useRef(`${route.view}:${route.album}`);
+  const skipScrollResetRef = useRef(false);
   const monthIndicator = useSlidingIndicator(`${route.from}:${route.to}`);
 
   function toggleMonthRail() {
@@ -260,7 +243,58 @@ function AuraApplication() {
   useEffect(() => {
     setViewSettingsOpen(false);
     setBatchMenuOpen(false);
+    setAlbumActionsSheetOpen(false);
+    setSimilarSelecting(false);
   }, [route.view, route.album, selecting, compact]);
+
+  // Persist sidebar collapsed state and support '[' shortcut on desktop
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        /* Storage optional */
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (compact) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229 || e.defaultPrevented) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      e.preventDefault();
+      toggleSidebarCollapsed();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [compact, toggleSidebarCollapsed]);
+
+  // Reset scroll to top on forward view/album navigation (preserve on popstate, Lightbox, or locate-in-timeline)
+  useEffect(() => {
+    const scope = `${route.view}:${route.album}`;
+    if (prevScopeRef.current === scope) return;
+    prevScopeRef.current = scope;
+    if (skipScrollResetRef.current) {
+      skipScrollResetRef.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [route.view, route.album]);
 
   useEffect(() => {
     if (!compact) setMobileNavOpen(false);
@@ -283,11 +317,8 @@ function AuraApplication() {
   const [compareSession, setCompareSession] = useState<ComparisonSession | null>(null);
   const [mergePair, setMergePair] = useState<{ left: CatalogAsset; right: CatalogAsset } | null>(null);
   const [historyKind, setHistoryKind] = useState<CurationHistoryType | null>(null);
-  const [toast, setToast] = useState<{
-    text: string;
-    isError?: boolean;
-    action?: { label: string; onClick: () => void | Promise<void> };
-  } | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastIdRef = useRef(0);
   const [dragHover, setDragHover] = useState(false);
   const internalDrag = useRef(false);
 
@@ -440,16 +471,14 @@ function AuraApplication() {
       isError = false,
       action?: { label: string; onClick: () => void | Promise<void> },
     ) => {
-      setToast({ text, isError, action });
+      setToast({ id: ++toastIdRef.current, text, isError, action });
     },
     [],
   );
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.action ? 6500 : 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
+  const dismissToast = useCallback(() => {
+    setToast(null);
+  }, []);
 
   // Migrate legacy ?unfiled=1 preference if present
   useEffect(() => {
@@ -470,6 +499,7 @@ function AuraApplication() {
   // Browser history popstate sync
   useEffect(() => {
     const onPop = () => {
+      skipScrollResetRef.current = true;
       const next = readRouteFromWindow();
       setRoute(next);
       setSearchDraft(next.query);
@@ -1265,6 +1295,7 @@ function AuraApplication() {
         view, album, query: "", from: "", to: "", asset: "", filters: createEmptyFilters(),
       };
       // Publish the destination and its loaded prefix together, without a first-page flash.
+      skipScrollResetRef.current = true;
       preparedGalleryRouteRef.current = nextRoute;
       galleryScopeRef.current = `${view}:${album}`;
       setAssets(items);
@@ -1302,6 +1333,7 @@ function AuraApplication() {
     try {
       const detail = await requestJson<{ asset: CatalogAsset }>(`assets/${assetId}`);
       const targetView: WorkspaceViewId = detail.asset.trashedAt ? "trash" : "all";
+      skipScrollResetRef.current = true;
       setSearchDraft("");
       updateRoute(
         () => ({
@@ -1368,10 +1400,46 @@ function AuraApplication() {
     </>
   );
 
+  const isAlbumDetail = route.view === "albums" && !!route.album;
+
+  const headerRightSlot =
+    route.view === "similar" ? (
+      <div className="header-right-slot" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {similarHasPairs && (
+          <ActionButton
+            variant={similarSelecting ? "primary" : "default"}
+            disabled={batchSimilarBusy}
+            onClick={() => setSimilarSelecting((v) => !v)}
+          >
+            <CheckSquare size={14} />
+            <span>{similarSelecting ? `退出批量 (${similarSelectedCount})` : "批量整理"}</span>
+          </ActionButton>
+        )}
+        <ActionButton onClick={() => setHistoryKind("similar")}>
+          <History size={14} />
+          <span>已确认不同</span>
+        </ActionButton>
+      </div>
+    ) : route.view === "jobs" ? (
+      <div className="header-right-slot" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <ActionButton
+          disabled={jobsBusy}
+          onClick={() => setJobsRefreshToken((n) => n + 1)}
+        >
+          <RefreshCw size={14} className={jobsBusy ? "spin" : undefined} />
+          <span>刷新</span>
+        </ActionButton>
+        <ActionButton variant="primary" onClick={() => setUploadHubTab("files")}>
+          <CloudUpload size={15} />
+          <span>导入照片</span>
+        </ActionButton>
+      </div>
+    ) : undefined;
+
   return (
     <CurrentAlbumContext value={route.view === "albums" ? route.album : ""}>
     <div
-      className={`aura-shell ${selecting ? "is-selecting" : ""}`}
+      className={`aura-shell${selecting ? " is-selecting" : ""}${sidebarCollapsed && !compact ? " is-sidebar-collapsed" : ""}${route.view === "similar" && similarSelecting ? " has-similar-batch" : ""}`}
       onDrop={(e) => {
         e.preventDefault();
         setDragHover(false);
@@ -1383,300 +1451,85 @@ function AuraApplication() {
         }
       }}
     >
-      {/* Left Navigation Sidebar */}
-      <aside className={`aura-sidebar ${mobileNavOpen ? "is-open" : ""}`}
-        inert={compact && !mobileNavOpen} aria-hidden={compact && !mobileNavOpen || undefined}>
-        <div className="sidebar-brand">
-          <button type="button" className="icon-btn mobile-sidebar-close"
-            aria-label="关闭导航菜单" onClick={() => setMobileNavOpen(false)}><X size={20} /></button>
-          <div className="brand-mark">
-            <img src="/aura/favicon.svg" alt="Aura" />
-            <div>
-              <strong>Aura</strong>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary sidebar-upload-cta"
-            onClick={() => {
-              setMobileNavOpen(false);
-              setUploadHubTab("files");
-            }}
-          >
-            <CloudUpload size={16} />
-            <span>导入照片</span>
-          </button>
-        </div>
-
-        <nav
-          className="sidebar-nav motion-tabs"
-          ref={navigationIndicator.ref}
-          style={navigationIndicator.style}
-          aria-label="主导航"
-        >
-          {(
-            [
-              ["browse", "浏览与相片集"],
-              ["curation", "版本与智能整理"],
-              ["system", "处理与维护"],
-            ] as const
-          ).map(([secKey, secTitle]) => (
-            <div className="nav-section" key={secKey}>
-              <span className="nav-section-title">{secTitle}</span>
-              {WORKSPACE_MODULES.filter((m) => m.section === secKey).map((mod) => {
-                const badge = mod.badgeCount?.(telemetry, albums.length);
-                const isActive = route.view === mod.id;
-                return (
-                  <button
-                    type="button"
-                    key={mod.id}
-                    className={`nav-item ${isActive ? "is-active" : ""}`}
-                    aria-current={isActive ? "page" : undefined}
-                    onClick={() => switchWorkspaceModule(mod.id)}
-                  >
-                    <span className="nav-item-label">
-                      <ModuleIcon id={mod.id} />
-                      <span>{mod.title}</span>
-                    </span>
-                    {badge !== undefined && (
-                      <small className="nav-badge">{badge.toLocaleString("zh-CN")}</small>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        <footer className="sidebar-footer">
-          {uploadActivity.total > 0 && (
-            <button
-              type="button"
-              className="sidebar-upload-pill"
-              onClick={() => setUploadHubTab("files")}
-            >
-              {uploadActivity.running || uploadActivity.scanning ? (
-                <LoaderCircle size={15} className="spin" />
-              ) : (
-                <CheckCheck size={15} />
-              )}
-              <span>
-                上传队列 {uploadActivity.completed} / {uploadActivity.total}
-              </span>
-            </button>
-          )}
-          {telemetry && (
-            <div className="storage-summary">
-              <div className="storage-row">
-                <span>原件存储</span>
-                <strong>{formatByteSize(telemetry.bytes)}</strong>
-              </div>
-              <small>
-                共 {telemetry.originals.toLocaleString("zh-CN")} 份原件 ·{" "}
-                {telemetry.total.toLocaleString("zh-CN")} 项照片
-              </small>
-            </div>
-          )}
-        </footer>
-      </aside>
-
-      <MotionPresence present={mobileNavOpen}>
-        {mobileNavOpen && (
-          <div className="mobile-sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />
-        )}
-      </MotionPresence>
+      <AppSidebar
+        activeView={route.view}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileNavOpen}
+        compact={compact}
+        telemetry={telemetry}
+        albumsCount={albums.length}
+        uploadActivity={uploadActivity}
+        onToggleCollapse={toggleSidebarCollapsed}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        onSelectModule={switchWorkspaceModule}
+        onOpenUpload={() => setUploadHubTab("files")}
+        onOpenJobs={() => switchWorkspaceModule("jobs")}
+      />
 
       {/* Main Content Stage */}
       <div className="aura-main">
         <div className="aura-command-region">
-          {/* Command Header */}
-          <header className="aura-header">
-            <div className="header-left">
-              <button
-                type="button"
-                className="icon-btn mobile-menu-trigger"
-                aria-label={compact && route.view === "albums" && route.album ? "返回相片集" : "打开导航菜单"}
-                aria-expanded={mobileNavOpen}
-                onClick={() => compact && route.view === "albums" && route.album ? returnToAlbums() : setMobileNavOpen(true)}
-              >
-                {compact && route.view === "albums" && route.album ? <ArrowLeft size={20} /> : <Menu size={20} />}
-              </button>
-
-              {compact && selecting ? (
-                <div className="header-title-block"><h1>已选 {selectedIds.size} 项</h1></div>
-              ) : route.view === "albums" && route.album ? (
-                <div className="album-breadcrumb" key={`album:${route.album}`}>
-                  {!compact && <>
-                  <button
-                    type="button"
-                    className="btn btn-subtle"
-                    title="返回相片集 (Esc)"
-                    onClick={returnToAlbums}
-                  >
-                    <ArrowLeft size={16} />
-                    <span>相片集</span>
-                  </button>
-                  {activeAlbumDetail && (
-                    <RoundIconButton
-                      title="重命名相片集"
-                      onClick={() => setAlbumModal({ kind: "rename", album: activeAlbumDetail })}
-                    >
-                      <Pencil size={16} />
-                    </RoundIconButton>
-                  )}
-                  </>}
-                  <h1>{activeAlbumDetail?.name || "相片集"}</h1>
-                  {activeAlbumDetail && (
-                    <small className="header-count-pill">{activeAlbumDetail.count} 项</small>
-                  )}
-                </div>
-              ) : (
-                <div className="header-title-block" key={`view:${route.view}`}>
-                  <h1>{VIEW_TITLES[route.view]}</h1>
-                  {currentModule.subtitle && (
-                    <p className="header-subtitle">{currentModule.subtitle}</p>
-                  )}
-                </div>
-              )}
-              <div className="mobile-header-actions">
-                {!selecting && <ActionButton onClick={() => setUploadHubTab("files")}>
-                  <CloudUpload size={17} /><span>导入</span>
-                </ActionButton>}
-                {currentModule.supportsBatchSelection && !isAlbumOverview && assets.length > 0 && (
-                  <ActionButton variant={selecting ? "primary" : "default"} onClick={() => {
-                    setSelecting(!selecting);
-                    setSelectedIds(new Set());
-                  }}>{selecting ? "完成" : "选择"}</ActionButton>
-                )}
-              </div>
-            </div>
-
-            <div className="header-controls">
-              {currentModule.supportsSearch && !isAlbumOverview && (
-                <div className="header-search">
-                  <Search size={15} />
-                  <input
-                    type="search"
-                    aria-label="搜索照片文件名、相机或元数据"
-                    placeholder={compact ? "搜索照片…" : "搜索文件名、相机、镜头…"}
-                    value={searchDraft}
-                    onChange={(e) => setSearchDraft(e.target.value)}
-                  />
-                  {searchDraft && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setSearchDraft("");
-                        updateRoute((prev) => ({ ...prev, query: "" }), "replace");
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {currentModule.supportsTimelineFilters && !isAlbumOverview && (
-                <>
-                  <button
-                    ref={filterBtnRef}
-                    type="button"
-                    className={`btn ${activeChips.length || route.from || route.to ? "btn-active-filter" : ""}`}
-                    onClick={() => setFilterSheetOpen(true)}
-                  >
-                    <SlidersHorizontal size={15} />
-                    <span>筛选</span>
-                    {activeChips.length > 0 && (
-                      <small className="chip-counter">{activeChips.length}</small>
-                    )}
-                  </button>
-
-                  {!compact && months.length > 0 && (
-                    <button
-                      type="button"
-                      className={`btn ${monthRailOpen ? "btn-active-filter" : ""}`}
-                      onClick={toggleMonthRail}
-                      title="按月份快速定位"
-                    >
-                      <CalendarDays size={15} />
-                      <span>月份</span>
-                    </button>
-                  )}
-
-                  {!compact && <GridDensityControls
-                    zoom={gridPrefs.zoom}
-                    maxZoom={gridPrefs.maxZoom}
-                    desktopColumnSteps={gridPrefs.desktopColumnSteps}
-                    mobileColumnSteps={gridPrefs.mobileColumnSteps}
-                    onZoomChange={gridPrefs.setZoom}
-                    layout={gridPrefs.layout}
-                    onLayoutChange={gridPrefs.setLayout}
-                    grouping={gridPrefs.grouping}
-                    onGroupingChange={gridPrefs.setGrouping}
-                  />}
-                  {compact && <button type="button" className="btn mobile-view-settings"
-                    onClick={() => setViewSettingsOpen(true)} aria-label="照片视图设置">
-                    <Columns2 size={17} /><span>视图</span>
-                  </button>}
-                </>
-              )}
-
-              {isAlbumOverview && (
-                <ActionButton onClick={() => setAlbumModal({ kind: "group-create" })}>
-                  <FolderPlus size={16} />
-                  <span>新建分组</span>
-                </ActionButton>
-              )}
-              {isAlbumOverview && (
-                <ActionButton variant="primary" onClick={() => setAlbumModal({ kind: "create" })}>
-                  <Plus size={16} />
-                  <span>新建相片集</span>
-                </ActionButton>
-              )}
-
-              {!compact && route.view === "albums" && route.album && activeAlbumDetail && (
-                <div className="album-header-actions">
-                  <ActionButton
-                    variant="primary"
-                    onClick={() => setAlbumModal({ kind: "pick", album: activeAlbumDetail })}
-                  >
-                    <Plus size={15} />
-                    <span>添加照片</span>
-                  </ActionButton>
-                  <RoundIconButton
-                    title="删除相片集"
-                    onClick={() => setAlbumModal({ kind: "delete", album: activeAlbumDetail })}
-                  >
-                    <Trash2 size={16} />
-                  </RoundIconButton>
-                </div>
-              )}
-
-              {!compact && (route.view === "automatic" || route.view === "merged") && (
-                <ActionButton onClick={() => setHistoryKind("split")}>
-                  <History size={15} />
-                  <span>分离记录</span>
-                </ActionButton>
-              )}
-
-              {!compact && currentModule.supportsBatchSelection && !isAlbumOverview && assets.length > 0 && (
-                <ActionButton
-                  variant={selecting ? "primary" : "default"}
-                  onClick={() => {
-                    if (selecting) {
-                      setSelecting(false);
-                      setSelectedIds(new Set());
-                    } else {
-                      setSelecting(true);
-                    }
-                  }}
-                >
-                  {selecting ? `退出选择 (${selectedIds.size})` : "选择"}
-                </ActionButton>
-              )}
-            </div>
-          </header>
+          <AppHeader
+            compact={compact}
+            view={route.view}
+            currentModule={currentModule}
+            isAlbumOverview={isAlbumOverview}
+            isAlbumDetail={isAlbumDetail}
+            isGalleryView={isGalleryView}
+            activeAlbumDetail={activeAlbumDetail}
+            selecting={selecting}
+            selectedCount={selectedIds.size}
+            hasAssets={assets.length > 0}
+            monthsCount={months.length}
+            monthRailOpen={monthRailOpen}
+            activeChipCount={activeChips.length}
+            hasDateFilter={!!route.from || !!route.to}
+            searchDraft={searchDraft}
+            gridZoom={gridPrefs.zoom}
+            gridMaxZoom={gridPrefs.maxZoom}
+            desktopColumnSteps={gridPrefs.desktopColumnSteps}
+            mobileColumnSteps={gridPrefs.mobileColumnSteps}
+            gridLayout={gridPrefs.layout}
+            gridGrouping={gridPrefs.grouping}
+            similarHasPairs={similarHasPairs}
+            similarSelecting={similarSelecting}
+            similarSelectedCount={similarSelectedCount}
+            jobsBusy={jobsBusy}
+            filterBtnRef={filterBtnRef}
+            headerRightSlot={headerRightSlot}
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+            onReturnToAlbums={returnToAlbums}
+            onToggleMonthRail={toggleMonthRail}
+            onOpenFilterSheet={() => setFilterSheetOpen(true)}
+            onOpenViewSettings={() => setViewSettingsOpen(true)}
+            onSearchDraftChange={setSearchDraft}
+            onClearSearch={() => {
+              setSearchDraft("");
+              updateRoute((prev) => ({ ...prev, query: "" }), "replace");
+            }}
+            onGridZoomChange={gridPrefs.setZoom}
+            onGridLayoutChange={gridPrefs.setLayout}
+            onGridGroupingChange={gridPrefs.setGrouping}
+            onToggleSelecting={() => {
+              if (selecting) {
+                setSelecting(false);
+                setSelectedIds(new Set());
+              } else {
+                setSelecting(true);
+              }
+            }}
+            onOpenGroupCreate={() => setAlbumModal({ kind: "group-create" })}
+            onOpenAlbumCreate={() => setAlbumModal({ kind: "create" })}
+            onOpenAlbumPick={() => activeAlbumDetail && setAlbumModal({ kind: "pick", album: activeAlbumDetail })}
+            onOpenAlbumRename={() => activeAlbumDetail && setAlbumModal({ kind: "rename", album: activeAlbumDetail })}
+            onOpenAlbumDelete={() => activeAlbumDetail && setAlbumModal({ kind: "delete", album: activeAlbumDetail })}
+            onOpenSplitHistory={() => setHistoryKind("split")}
+            onOpenUploadHub={() => setUploadHubTab("files")}
+            onOpenMobileAlbumSheet={() => setAlbumActionsSheetOpen(true)}
+            onToggleSimilarSelecting={() => setSimilarSelecting((v) => !v)}
+            onOpenSimilarHistory={() => setHistoryKind("similar")}
+            onRefreshJobs={() => setJobsRefreshToken((n) => n + 1)}
+          />
 
           {/* Active Filters Strip */}
           <CollapsibleRegion open={hasAnyFilter && !isAlbumOverview}>
@@ -1768,6 +1621,9 @@ function AuraApplication() {
           {route.view === "jobs" ? (
             <PipelineTaskCenter
               info={telemetry}
+              refreshToken={jobsRefreshToken}
+              hideInlineRefresh
+              onBusyChange={setJobsBusy}
               onOpenUploadHub={() => setUploadHubTab("files")}
               onLocateAsset={(id) => void locateAssetInLibrary(id)}
               onCatalogMutated={() => void refreshBoundedCatalog()}
@@ -1788,6 +1644,11 @@ function AuraApplication() {
               busyPairKeys={busyPairKeys}
               batchBusy={batchSimilarBusy}
               lastUndo={lastSimilarUndo}
+              externalToolbar
+              selecting={similarSelecting}
+              onSelectingChange={setSimilarSelecting}
+              onSelectedCountChange={setSimilarSelectedCount}
+              onHasPairsChange={setSimilarHasPairs}
               onChangeQuery={updateSimilarQuery}
               onRetry={() => void fetchSimilarCandidates(similarQuery)}
               onOpenHistory={() => setHistoryKind("similar")}
@@ -2056,6 +1917,27 @@ function AuraApplication() {
             <ActionButton disabled={batchBusy || !selectedIds.size} onClick={() => setSelectedIds(new Set())}>清空选择</ActionButton>
           </div>
         </MobileActionSheet>}
+      </MotionPresence>
+
+      <MotionPresence present={compact && albumActionsSheetOpen && isAlbumDetail && !!activeAlbumDetail} variant="menu">
+        {compact && albumActionsSheetOpen && isAlbumDetail && activeAlbumDetail && (
+          <MobileActionSheet title="相片集操作" onClose={() => setAlbumActionsSheetOpen(false)}>
+            <div className="mobile-view-actions" onClick={() => setAlbumActionsSheetOpen(false)}>
+              <ActionButton onClick={() => setAlbumModal({ kind: "pick", album: activeAlbumDetail })}>
+                <Plus size={17} /><span>添加照片</span>
+              </ActionButton>
+              <ActionButton onClick={() => setUploadHubTab("files")}>
+                <CloudUpload size={17} /><span>导入到此相片集</span>
+              </ActionButton>
+              <ActionButton onClick={() => setAlbumModal({ kind: "rename", album: activeAlbumDetail })}>
+                <Pencil size={17} /><span>重命名相片集</span>
+              </ActionButton>
+              <ActionButton variant="danger" onClick={() => setAlbumModal({ kind: "delete", album: activeAlbumDetail })}>
+                <Trash2 size={17} /><span>删除相片集</span>
+              </ActionButton>
+            </div>
+          </MobileActionSheet>
+        )}
       </MotionPresence>
 
       {/* Filter Popover Sheet */}
@@ -2328,46 +2210,13 @@ function AuraApplication() {
       </MotionPresence>
 
       {/* Drag & Drop Fullscreen Overlay */}
-      <MotionPresence present={dragHover}>
-        {dragHover && (
-          <div className="drop-fullscreen-overlay">
-            <div className="drop-card">
-              <CloudUpload size={42} />
-              <h2>松开鼠标导入到 Aura</h2>
-              <p>原件将通过 SHA-256 完整校验并自动去重</p>
-            </div>
-          </div>
-        )}
-      </MotionPresence>
+      <DropImportOverlay
+        active={dragHover}
+        albumName={isAlbumDetail ? activeAlbumDetail?.name : undefined}
+      />
 
       {/* Toast Notification */}
-      <MotionPresence present={!!toast} variant="toast">
-        {toast && (
-          <div
-            className={`aura-toast ${toast.isError ? "is-error" : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            <span>{toast.text}</span>
-            {toast.action && (
-              <button
-                type="button"
-                className="aura-toast-action"
-                onClick={() => {
-                  const fn = toast.action!.onClick;
-                  setToast(null);
-                  void fn();
-                }}
-              >
-                {toast.action.label}
-              </button>
-            )}
-            <button type="button" aria-label="关闭提示" onClick={() => setToast(null)}>
-              <X size={14} />
-            </button>
-          </div>
-        )}
-      </MotionPresence>
+      <GlobalToast toast={toast} onDismiss={dismissToast} />
     </div>
     </CurrentAlbumContext>
   );

@@ -213,11 +213,17 @@ function PipelineJobAccordion({
 
 export function PipelineTaskCenter({
   info,
+  refreshToken = 0,
+  hideInlineRefresh = false,
+  onBusyChange,
   onOpenUploadHub,
   onLocateAsset,
   onCatalogMutated,
 }: {
   info?: LibraryTelemetry;
+  refreshToken?: number;
+  hideInlineRefresh?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onOpenUploadHub: () => void;
   onLocateAsset: (assetId: string) => void;
   onCatalogMutated: () => void;
@@ -298,6 +304,16 @@ export function PipelineTaskCenter({
   }, [activeTab, statusFilter]);
 
   useEffect(() => {
+    onBusyChange?.(loading || retrying);
+  }, [loading, retrying, onBusyChange]);
+
+  useEffect(() => {
+    if (refreshToken > 0) {
+      void fetchPage(cursorStack.current[pageIdx] || "");
+    }
+  }, [refreshToken]);
+
+  useEffect(() => {
     const onChanged = () => refreshFn.current();
     window.addEventListener("aura-library-changed", onChanged);
     return () => window.removeEventListener("aura-library-changed", onChanged);
@@ -376,15 +392,17 @@ export function PipelineTaskCenter({
           <CloudUpload size={16} />
           <span>未完成上传</span>
         </button>
-        <button
-          type="button"
-          className="task-refresh"
-          disabled={loading || retrying}
-          onClick={() => void fetchPage(cursorStack.current[pageIdx] || "")}
-        >
-          <RefreshCw size={15} />
-          <span>刷新</span>
-        </button>
+        {!hideInlineRefresh && (
+          <button
+            type="button"
+            className="task-refresh"
+            disabled={loading || retrying}
+            onClick={() => void fetchPage(cursorStack.current[pageIdx] || "")}
+          >
+            <RefreshCw size={15} />
+            <span>刷新</span>
+          </button>
+        )}
       </div>
 
       {activeTab === "processing" ? (

@@ -432,8 +432,7 @@
   animation: aura-stage-open 0.22s var(--ease-out);
 }
 
-.lightbox-topbar,
-.comparison-header {
+.lightbox-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -458,8 +457,7 @@
   pointer-events: none;
 }
 
-.lightbox-topbar .icon-btn,
-.comparison-header .icon-btn {
+.lightbox-topbar .icon-btn {
   color: #e5e5e0;
 }
 

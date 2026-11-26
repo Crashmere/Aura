@@ -77,6 +77,11 @@ export function SimilarWorkspace({
   busyPairKeys,
   batchBusy,
   lastUndo,
+  externalToolbar = false,
+  selecting: controlledSelecting,
+  onSelectingChange,
+  onSelectedCountChange,
+  onHasPairsChange,
   onChangeQuery,
   onRetry,
   onOpenHistory,
@@ -101,6 +106,11 @@ export function SimilarWorkspace({
   busyPairKeys: Set<string>;
   batchBusy: boolean;
   lastUndo: UndoDismissBatch | null;
+  externalToolbar?: boolean;
+  selecting?: boolean;
+  onSelectingChange?: (next: boolean) => void;
+  onSelectedCountChange?: (count: number) => void;
+  onHasPairsChange?: (hasPairs: boolean) => void;
   onChangeQuery: (patch: Partial<SimilarQueryState>, pushHistory?: boolean) => void;
   onRetry: () => void;
   onOpenHistory: () => void;
@@ -129,9 +139,24 @@ export function SimilarWorkspace({
   const mediaIndicator = useSlidingIndicator(query.media, ".active");
   const sourceIndicator = useSlidingIndicator(query.source, ".active");
 
-  const [selecting, setSelecting] = useState(false);
+  const [internalSelecting, setInternalSelecting] = useState(false);
+  const selecting = controlledSelecting !== undefined ? controlledSelecting : internalSelecting;
+  const setSelecting = (next: boolean) => {
+    setInternalSelecting(next);
+    onSelectingChange?.(next);
+  };
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [jumpPage, setJumpPage] = useState("");
+
+  useEffect(() => {
+    if (controlledSelecting === false && selectedKeys.size > 0) {
+      setSelectedKeys(new Set());
+    }
+  }, [controlledSelecting, selectedKeys.size]);
+
+  useEffect(() => {
+    onSelectedCountChange?.(selectedKeys.size);
+  }, [selectedKeys.size, onSelectedCountChange]);
 
   // Clear selection when scope/page changes
   useEffect(() => {
@@ -161,6 +186,10 @@ export function SimilarWorkspace({
       }),
     [pairs, assetsMap],
   );
+
+  useEffect(() => {
+    onHasPairsChange?.(resolvedPairs.length > 0);
+  }, [resolvedPairs.length, onHasPairsChange]);
 
   // Prune selected keys if cards were removed optimistically
   useEffect(() => {
@@ -433,33 +462,35 @@ export function SimilarWorkspace({
             </div>
           </div>
 
-          <div className="sw-bar-actions">
-            {resolvedPairs.length > 0 && (
-              <ActionButton
-                variant={selecting ? "primary" : "default"}
-                disabled={batchBusy}
-                onClick={() => {
-                  if (selecting) {
-                    setSelecting(false);
-                    setSelectedKeys(new Set());
-                  } else {
-                    setSelecting(true);
-                  }
-                }}
+          {!externalToolbar && (
+            <div className="sw-bar-actions">
+              {resolvedPairs.length > 0 && (
+                <ActionButton
+                  variant={selecting ? "primary" : "default"}
+                  disabled={batchBusy}
+                  onClick={() => {
+                    if (selecting) {
+                      setSelecting(false);
+                      setSelectedKeys(new Set());
+                    } else {
+                      setSelecting(true);
+                    }
+                  }}
+                >
+                  <CheckSquare size={14} />
+                  <span>{selecting ? `退出批量 (${selectedKeys.size})` : "批量整理"}</span>
+                </ActionButton>
+              )}
+              <button
+                type="button"
+                className="btn review-history-link"
+                onClick={onOpenHistory}
               >
-                <CheckSquare size={14} />
-                <span>{selecting ? `退出批量 (${selectedKeys.size})` : "批量整理"}</span>
-              </ActionButton>
-            )}
-            <button
-              type="button"
-              className="btn review-history-link"
-              onClick={onOpenHistory}
-            >
-              <History size={14} />
-              <span>已确认不同</span>
-            </button>
-          </div>
+                <History size={14} />
+                <span>已确认不同</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Tier 2: Filters, Score Range, Sort & Compact Top Pager */}

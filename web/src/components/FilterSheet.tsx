@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { CalendarDays, Camera, Check, FileImage, Scan, Search, SlidersHorizontal, X } from "lucide-react";
 import { formatIsoDayLocal, requestJson } from "../core/client";
 import { useIsPresent } from "../core/motion";
-import { useCompactViewer, usePageScrollLock } from "../core/photo-view";
+import { useCompactShell, usePageScrollLock } from "../core/photo-view";
 import {
   type ActiveFilterChip,
   createEmptyFilters,
@@ -134,7 +134,7 @@ export function FilterSheet({
   onClose: () => void;
   months?: { month: string; count: number }[];
 }) {
-  const compact = useCompactViewer();
+  const compact = useCompactShell();
   usePageScrollLock();
   const isPresent = useIsPresent();
   const [draft, setDraft] = useState<LibraryFilterDraft>(value);
