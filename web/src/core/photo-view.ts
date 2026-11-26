@@ -75,8 +75,9 @@ type PhotoGestureEvent = Event & { scale: number; clientX: number; clientY: numb
 export function clampPhotoPan(pan: PhotoPan, scale: number, width: number, height: number, imageWidth = width, imageHeight = height): PhotoPan {
   if (scale <= 1.01) return { x: 0, y: 0 };
   const fit = imageWidth > 0 && imageHeight > 0 ? Math.min(width / imageWidth, height / imageHeight) : 1;
-  const maxX = Math.max(0, (imageWidth * fit * scale - width) / 2);
-  const maxY = Math.max(0, (imageHeight * fit * scale - height) / 2);
+  // Keep the fitted photo area covered, allowing pan even on a letterboxed axis.
+  const maxX = Math.max(0, imageWidth * fit * (scale - 1) / 2);
+  const maxY = Math.max(0, imageHeight * fit * (scale - 1) / 2);
   return {
     x: Math.max(-maxX, Math.min(maxX, pan.x)),
     y: Math.max(-maxY, Math.min(maxY, pan.y)),
