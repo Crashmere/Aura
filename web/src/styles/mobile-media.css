@@ -24,7 +24,9 @@
   .lightbox-toolbar > * { display: none; }
   .lightbox-toolbar > .lightbox-more-wrap:last-of-type,
   .lightbox-toolbar > .mobile-viewer-info,
+  .lightbox-toolbar > .mobile-viewer-similar.has-similar,
   .lightbox-toolbar > button[title="播放实况照片"] { display: inline-flex; }
+  .lightbox-toolbar > .mobile-viewer-similar.has-similar { height: 36px; min-height: 36px; margin-right: 2px; padding: 0 10px; }
   .lightbox-toolbar > button[title="播放实况照片"] { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .lightbox-toolbar > button[title="播放实况照片"] span { display: none; }
   .lightbox-topbar .icon-btn { width: 44px; height: 44px; }

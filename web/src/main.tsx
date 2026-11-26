@@ -50,14 +50,15 @@ import { useCompactViewer, usePageScrollLock } from "./core/photo-view";
 import type {
   AlbumGroup,
   AlbumItem,
+  BatchIgnoreResponse,
   CandidatePair,
   CatalogAsset,
+  ComparisonQueueItem,
   CurationHistoryType,
   DinoIndexStatus,
   LibraryTelemetry,
   PurgeRequestReceipt,
   SimilarCandidatesPage,
-  SimilarityScoreRange,
   TimelineSummary,
   WorkspaceViewId,
 } from "./core/types";
@@ -78,21 +79,26 @@ import {
   type AlbumModalState,
   AlbumsCollectionGrid,
 } from "./components/AlbumsStudio";
+import { ComparisonStudio } from "./components/similar/ComparisonStudio";
+import { CurationHistoryModal } from "./components/similar/CurationHistoryModal";
+import { MergePhotosModal } from "./components/similar/MergePhotosModal";
+import { SimilarPhotosModal } from "./components/similar/SimilarPhotosModal";
 import {
-  CurationHistoryModal,
-  PhotoComparisonModal,
-  SimilarWorkspaceView,
-} from "./components/CurationStudio";
+  SimilarWorkspace,
+  type UndoDismissBatch,
+} from "./components/similar/SimilarWorkspace";
+import {
+  canonicalPairKey,
+  type ComparisonSession,
+  type SimilarQueryState,
+} from "./components/similar/types";
 import { ActiveFiltersBar, FilterSheet } from "./components/FilterSheet";
 import { ActionButton, LiveRingsIcon, RoundIconButton } from "./components/Icons";
 import { ImportHubModal } from "./components/ImportHub";
 import { LightboxStudio } from "./components/LightboxStudio";
 import { PipelineTaskCenter } from "./components/PipelineCenter";
 import { CurrentAlbumContext } from "./components/AssetAlbumBadges";
-import { MergePhotosModal } from "./components/MergePhotosModal";
 import { MobileActionSheet } from "./components/MobileActionSheet";
-import { SimilarPhotosModal } from "./components/SimilarPhotosModal";
-import { VideoComparisonModal } from "./components/VideoComparisonModal";
 import {
   type TimelineAssetGroup,
   timelineGroupKey,
@@ -110,6 +116,7 @@ import "./styles/motion-studios.css";
 import "./styles/motion-viewer.css";
 import "./styles/mobile-media.css";
 import "./styles/mobile-home.css";
+import "./styles/similar-studio.css";
 
 // ============================================================================
 // Global Keyboard Focus & Tab Interception Policy
@@ -273,16 +280,13 @@ function AuraApplication() {
   const [uploadHubTab, setUploadHubTab] = useState<string | null>(null);
   const [albumModal, setAlbumModal] = useState<AlbumModalState | null>(null);
   const [purgeTargets, setPurgeTargets] = useState<CatalogAsset[] | null>(null);
-  const [comparePair, setComparePair] = useState<{
-    left: CatalogAsset;
-    right: CatalogAsset;
-    evidence?: CandidatePair;
-  } | null>(null);
+  const [compareSession, setCompareSession] = useState<ComparisonSession | null>(null);
   const [mergePair, setMergePair] = useState<{ left: CatalogAsset; right: CatalogAsset } | null>(null);
   const [historyKind, setHistoryKind] = useState<CurationHistoryType | null>(null);
   const [toast, setToast] = useState<{
     text: string;
     isError?: boolean;
+    action?: { label: string; onClick: () => void | Promise<void> };
   } | null>(null);
   const [dragHover, setDragHover] = useState(false);
   const internalDrag = useRef(false);
@@ -349,33 +353,49 @@ function AuraApplication() {
     };
   }, []);
 
-  // Similar studio state
-  const similarSource = route.similarSource || "dhash";
+  // Similar studio state (route-synchronized)
+  const similarQuery = useMemo<SimilarQueryState>(
+    () => ({
+      media: route.similarMedia || "photo",
+      source: route.similarSource || "dhash",
+      page: route.similarPage || 1,
+      pageSize: route.similarPageSize || 20,
+      scoreRange: [route.similarMinScore ?? 0.7, route.similarMaxScore ?? 1],
+      timeRelation: route.similarTimeRelation || "all",
+      albumRelation: route.similarAlbumRelation || "all",
+      sort: route.similarSort || "default",
+    }),
+    [
+      route.similarMedia,
+      route.similarSource,
+      route.similarPage,
+      route.similarPageSize,
+      route.similarMinScore,
+      route.similarMaxScore,
+      route.similarTimeRelation,
+      route.similarAlbumRelation,
+      route.similarSort,
+    ],
+  );
+  const similarQueryRef = useRef(similarQuery);
+  similarQueryRef.current = similarQuery;
   const similarMediaRef = useRef<"photo" | "video">("photo");
-  const [similarResultScope, setSimilarResultScope] = useState<{
-    media: "photo" | "video"; source: "dhash" | "dino"; scoreRange: SimilarityScoreRange; pageSize: number;
-  } | null>(null);
-  const [dinoScoreRange, setDinoScoreRange] = useState<SimilarityScoreRange>([.7, 1]);
+  const [similarResultQuery, setSimilarResultQuery] = useState<SimilarQueryState | null>(null);
   const [similarPairs, setSimilarPairs] = useState<CandidatePair[]>([]);
   const [similarAssets, setSimilarAssets] = useState<Record<string, CatalogAsset>>({});
   const [similarCounts, setSimilarCounts] = useState<Partial<Record<"photo" | "video", Record<"dhash" | "dino", number>>>>({});
   const [similarTotal, setSimilarTotal] = useState(0);
   const [similarError, setSimilarError] = useState("");
   const [similarIndexes, setSimilarIndexes] = useState<Partial<Record<"photo" | "video", DinoIndexStatus>>>({});
-  const [similarNext, setSimilarNext] = useState("");
-  const [dinoPageIdx, setDinoPageIdx] = useState(0);
-  const [dinoPageSize, setDinoPageSize] = useState(20);
   const [similarLoading, setSimilarLoading] = useState(false);
   const similarRequestIdRef = useRef(0);
   const similarRequestRef = useRef<AbortController | null>(null);
-  const similarPageRef = useRef<{
-    source: "dhash" | "dino"; cursor: string; appendCursor: string;
-    pageIndex: number; scoreRange: SimilarityScoreRange; pageSize: number;
-  }>({
-    source: "dhash", cursor: "", appendCursor: "", pageIndex: 0, scoreRange: [.7, 1], pageSize: 20,
-  });
-  const [ignoringKey, setIgnoringKey] = useState("");
-  const [lastIgnoredPair, setLastIgnoredPair] = useState<CandidatePair | null>(null);
+  const [busyPairKeys, setBusyPairKeys] = useState<Set<string>>(new Set());
+  const [batchSimilarBusy, setBatchSimilarBusy] = useState(false);
+  const [lastSimilarUndo, setLastSimilarUndo] = useState<UndoDismissBatch | null>(null);
+  const [similarPhotoRefreshToken, setSimilarPhotoRefreshToken] = useState(0);
+  const inFlightDismissRef = useRef(0);
+  const settleRefreshTimerRef = useRef<number | undefined>(undefined);
   const [similarPhoto, setSimilarPhoto] = useState<{
     asset: CatalogAsset;
     source: "dhash" | "dino";
@@ -385,7 +405,19 @@ function AuraApplication() {
   } | null>(null);
 
   function openSimilarPhotos(asset: CatalogAsset, source: "dhash" | "dino" = "dhash") {
-    setSimilarPhoto({ asset, source, returnAsset: route.asset, returnGroup: viewerGroup, viewing: false });
+    const initialSource =
+      source === "dhash" &&
+      (asset.similarCounts?.dhash || 0) === 0 &&
+      (asset.similarCounts?.dino || 0) > 0
+        ? "dino"
+        : source;
+    setSimilarPhoto({
+      asset,
+      source: initialSource,
+      returnAsset: route.asset,
+      returnGroup: viewerGroup,
+      viewing: false,
+    });
   }
 
   useEffect(() => {
@@ -397,16 +429,25 @@ function AuraApplication() {
 
   useEffect(() => setSimilarPhoto(null), [route.view, route.album, route.similarMedia]);
 
+  useEffect(() => () => window.clearTimeout(settleRefreshTimerRef.current), []);
+
   const gridPrefs = useGridDisplayPreferences();
   const uploadActivity = useSyncExternalStore(subscribeUploadEngine, getUploadActivitySummary);
 
-  const showToast = useCallback((text: string, isError = false) => {
-    setToast({ text, isError });
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      isError = false,
+      action?: { label: string; onClick: () => void | Promise<void> },
+    ) => {
+      setToast({ text, isError, action });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.action ? 6500 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -465,7 +506,7 @@ function AuraApplication() {
     if (route.view !== "albums" || !route.album) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (route.asset || openAssetObj || mobileNavOpen || filterSheetOpen || uploadHubTab || albumModal || purgeTargets || comparePair || mergePair || historyKind) return;
+      if (route.asset || openAssetObj || mobileNavOpen || filterSheetOpen || uploadHubTab || albumModal || purgeTargets || compareSession || mergePair || historyKind) return;
       // Departing overlays retain their DOM during the exit animation.
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       e.preventDefault();
@@ -473,7 +514,7 @@ function AuraApplication() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [route.view, route.album, route.asset, openAssetObj, mobileNavOpen, filterSheetOpen, uploadHubTab, albumModal, purgeTargets, comparePair, mergePair, historyKind, returnToAlbums]);
+  }, [route.view, route.album, route.asset, openAssetObj, mobileNavOpen, filterSheetOpen, uploadHubTab, albumModal, purgeTargets, compareSession, mergePair, historyKind, returnToAlbums]);
 
   // Debounce search box input into route.query
   useEffect(() => {
@@ -490,12 +531,7 @@ function AuraApplication() {
   );
 
   const isAlbumOverview = route.view === "albums" && !route.album;
-  const isVideoSimilarity = route.similarMedia === "video";
   const isSimilarityView = route.view === "similar";
-  const similarResultsMatch = similarResultScope?.media === (route.similarMedia || "photo")
-    && similarResultScope.source === similarSource
-    && (similarSource === "dhash" || (similarResultScope.pageSize === dinoPageSize
-      && similarResultScope.scoreRange.every((score, index) => score === dinoScoreRange[index])));
   const isGalleryView = !isSimilarityView && route.view !== "jobs" && !isAlbumOverview;
 
   // Build shared query parameters for /api/assets and /api/timeline
@@ -613,15 +649,16 @@ function AuraApplication() {
     const similarWasLoading = !!similarRequestRef.current;
     await Promise.all([fetchOverview(), fetchTimelineMonths()]);
     if (route.view === "similar") {
-      // A delayed background refresh must not replace a page the user just requested.
-      if (similarWasLoading || similarRequestRef.current || similarRequestId !== similarRequestIdRef.current) return;
-      const page = similarPageRef.current;
-      void fetchSimilarCandidates(
-        page.source,
-        page.cursor,
-        false,
-        page.pageIndex,
-      );
+      // A delayed background refresh must not replace a page the user just requested or interrupt rapid dismissals.
+      if (
+        similarWasLoading ||
+        similarRequestRef.current ||
+        similarRequestId !== similarRequestIdRef.current ||
+        inFlightDismissRef.current > 0
+      ) {
+        return;
+      }
+      void fetchSimilarCandidates(similarQueryRef.current);
       return;
     }
     if (!isGalleryView || galleryRequestId !== pageReqIdRef.current) return;
@@ -795,45 +832,47 @@ function AuraApplication() {
     }
   }, [isGalleryView, viewerGroup, openAssetIndex, assets.length, nextCursor, loadingPage, fetchGalleryPage]);
 
-  // Similar Candidates Fetcher
-  async function fetchSimilarCandidates(src: "dhash" | "dino", cursor = "", append = false, pageIndex = 0,
-    scoreRange = similarPageRef.current.scoreRange, pageSize = similarPageRef.current.pageSize) {
-    const media = route.similarMedia || "photo";
+  // Similar Candidates Fetcher (unified numbered pagination, filtering & sorting)
+  async function fetchSimilarCandidates(target: SimilarQueryState) {
     const requestId = ++similarRequestIdRef.current;
     similarRequestRef.current?.abort();
     const controller = new AbortController();
     similarRequestRef.current = controller;
-    // Refresh from the original anchor; retry an append from its own cursor.
-    similarPageRef.current = {
-      source: src, cursor: append ? similarPageRef.current.cursor : cursor,
-      appendCursor: append ? cursor : "", pageIndex, scoreRange, pageSize,
-    };
     setSimilarLoading(true);
     setSimilarError("");
     try {
       const q = new URLSearchParams({
-        source: src,
+        source: target.source,
         paged: "true",
-        limit: String(src === "dino" ? pageSize : 20),
-        ...(src === "dino" ? { page: String(pageIndex + 1) } : cursor ? { cursor } : {}),
+        page: String(Math.max(1, target.page)),
+        limit: String(target.pageSize),
       });
-      if (media === "video") q.set("media", "video");
-      if (src === "dino") {
-        q.set("minScore", String(scoreRange[0]));
-        q.set("maxScore", String(scoreRange[1]));
+      if (target.media === "video") q.set("media", "video");
+      if (target.source === "dino") {
+        q.set("minScore", String(target.scoreRange[0]));
+        q.set("maxScore", String(target.scoreRange[1]));
       }
-      const res = await requestJson<SimilarCandidatesPage>(`similar?${q.toString()}`, undefined, undefined, controller.signal);
+      if (target.timeRelation !== "all") q.set("timeRelation", target.timeRelation);
+      if (target.albumRelation !== "all") q.set("albumRelation", target.albumRelation);
+      if (target.sort !== "default") q.set("sort", target.sort);
+
+      const res = await requestJson<SimilarCandidatesPage>(
+        `similar?${q.toString()}`,
+        undefined,
+        undefined,
+        controller.signal,
+      );
       if (requestId !== similarRequestIdRef.current) return;
-      setSimilarResultScope({ media, source: src, scoreRange, pageSize });
-      setSimilarPairs((prev) => (append ? [...prev, ...res.items] : res.items));
-      setSimilarAssets((prev) => (append ? { ...prev, ...res.assets } : res.assets || {}));
-      setSimilarCounts((prev) => ({ ...prev, [media]: res.counts }));
+      const clampedPage = res.page || target.page;
+      setSimilarResultQuery({ ...target, page: clampedPage });
+      setSimilarPairs(res.items);
+      setSimilarAssets(res.assets || {});
+      setSimilarCounts((prev) => ({ ...prev, [target.media]: res.counts }));
       setSimilarTotal(res.total);
-      if (res.index) setSimilarIndexes((prev) => ({ ...prev, [media]: res.index }));
-      setSimilarNext(res.next || "");
-      const actualPageIndex = src === "dino" ? (res.page ? res.page - 1 : pageIndex) : 0;
-      setDinoPageIdx(actualPageIndex);
-      similarPageRef.current.pageIndex = actualPageIndex;
+      if (res.index) setSimilarIndexes((prev) => ({ ...prev, [target.media]: res.index }));
+      if (clampedPage !== target.page) {
+        updateRoute((prev) => ({ ...prev, similarPage: clampedPage }), "replace");
+      }
     } catch (err) {
       if (requestId === similarRequestIdRef.current && !controller.signal.aborted) {
         setSimilarError(err instanceof Error ? err.message : String(err));
@@ -846,18 +885,205 @@ function AuraApplication() {
     }
   }
 
+  const updateSimilarQuery = useCallback(
+    (patch: Partial<SimilarQueryState>, pushHistory = false) => {
+      updateRoute(
+        (prev) => {
+          const nextMedia = patch.media ?? prev.similarMedia ?? "photo";
+          const nextSource = patch.source ?? prev.similarSource ?? "dhash";
+          const nextRange = patch.scoreRange ?? [
+            prev.similarMinScore ?? 0.7,
+            prev.similarMaxScore ?? 1,
+          ];
+          return {
+            ...prev,
+            similarMedia: nextMedia,
+            similarSource: nextSource,
+            similarPage: patch.page ?? prev.similarPage ?? 1,
+            similarPageSize: patch.pageSize ?? prev.similarPageSize ?? 20,
+            similarMinScore: nextRange[0],
+            similarMaxScore: nextRange[1],
+            similarTimeRelation: patch.timeRelation ?? prev.similarTimeRelation ?? "all",
+            similarAlbumRelation: patch.albumRelation ?? prev.similarAlbumRelation ?? "all",
+            similarSort: patch.sort ?? prev.similarSort ?? "default",
+          };
+        },
+        pushHistory ? "push" : "replace",
+      );
+    },
+    [updateRoute],
+  );
+
+  function scheduleSettledSimilarRefresh() {
+    window.clearTimeout(settleRefreshTimerRef.current);
+    settleRefreshTimerRef.current = window.setTimeout(() => {
+      if (inFlightDismissRef.current === 0) {
+        void refreshBoundedCatalog();
+      }
+    }, 450);
+  }
+
+  async function undoDismissBatch(undo: UndoDismissBatch) {
+    setBatchSimilarBusy(true);
+    try {
+      if (undo.pairs.length === 1) {
+        await requestJson("similar/ignore", undo.pairs[0], "DELETE");
+      } else {
+        await requestJson("similar/ignore/batch", { pairs: undo.pairs }, "DELETE");
+      }
+      setLastSimilarUndo(null);
+      setSimilarPhotoRefreshToken((n) => n + 1);
+      showToast(
+        undo.count > 1
+          ? `已撤销 ${undo.count} 组“确认不同”`
+          : "已撤销确认不同，可重新参与推荐",
+      );
+      await refreshBoundedCatalog();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBatchSimilarBusy(false);
+    }
+  }
+
+  async function dismissSimilarPair(pair: CandidatePair) {
+    const key = canonicalPairKey(pair.left, pair.right);
+    if (busyPairKeys.has(key)) return;
+    inFlightDismissRef.current++;
+    setBusyPairKeys((prev) => new Set(prev).add(key));
+    try {
+      await requestJson("similar/ignore", { left: pair.left, right: pair.right });
+      const undo: UndoDismissBatch = {
+        pairs: [{ left: pair.left, right: pair.right }],
+        count: 1,
+      };
+      setLastSimilarUndo(undo);
+      setSimilarPairs((prev) =>
+        prev.filter((p) => canonicalPairKey(p.left, p.right) !== key),
+      );
+      setSimilarTotal((t) => Math.max(0, t - 1));
+      const media = similarQueryRef.current.media;
+      const src = pair.source || similarQueryRef.current.source;
+      setSimilarCounts((prev) => {
+        const cur = prev[media];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [media]: { ...cur, [src]: Math.max(0, cur[src] - 1) },
+        };
+      });
+      setSimilarPhotoRefreshToken((n) => n + 1);
+      showToast("已确认不同", false, {
+        label: "撤销",
+        onClick: () => undoDismissBatch(undo),
+      });
+      scheduleSettledSimilarRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+      throw err;
+    } finally {
+      inFlightDismissRef.current = Math.max(0, inFlightDismissRef.current - 1);
+      setBusyPairKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  async function batchDismissSimilarPairs(pairs: CandidatePair[]) {
+    if (batchSimilarBusy || !pairs.length) return;
+    setBatchSimilarBusy(true);
+    try {
+      const res = await requestJson<BatchIgnoreResponse>("similar/ignore/batch", {
+        pairs: pairs.map((p) => ({ left: p.left, right: p.right })),
+      });
+      const removedKeys = new Set(pairs.map((p) => canonicalPairKey(p.left, p.right)));
+      setSimilarPairs((prev) =>
+        prev.filter((p) => !removedKeys.has(canonicalPairKey(p.left, p.right))),
+      );
+      const applied = res.pairs?.length
+        ? res.pairs
+        : pairs.map((p) => ({ left: p.left, right: p.right }));
+      const count = res.count || applied.length;
+      const undo: UndoDismissBatch = { pairs: applied, count };
+      setLastSimilarUndo(undo);
+      setSimilarPhotoRefreshToken((n) => n + 1);
+      showToast(`已批量确认 ${count} 组不同`, false, {
+        label: "撤销",
+        onClick: () => undoDismissBatch(undo),
+      });
+      await refreshBoundedCatalog();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBatchSimilarBusy(false);
+    }
+  }
+
+  async function trashAssetWithUndo(asset: CatalogAsset) {
+    await requestJson(`assets/${asset.id}`, { trash: true }, "PATCH");
+    setSimilarPairs((prev) =>
+      prev.filter((p) => p.left !== asset.id && p.right !== asset.id),
+    );
+    setSimilarPhotoRefreshToken((n) => n + 1);
+    showToast(`已将 ${asset.name} 移入最近删除`, false, {
+      label: "撤销",
+      onClick: async () => {
+        try {
+          await requestJson(`assets/${asset.id}`, { trash: false }, "PATCH");
+          setSimilarPhotoRefreshToken((n) => n + 1);
+          showToast(`已恢复 ${asset.name}`);
+          await refreshBoundedCatalog();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : String(err), true);
+        }
+      },
+    });
+    scheduleSettledSimilarRefresh();
+  }
+
+  async function mergePairWithPrimary(
+    left: CatalogAsset,
+    right: CatalogAsset,
+    primaryHash: string,
+  ) {
+    await requestJson(`assets/${left.id}/merge`, {
+      other: right.id,
+      primary: primaryHash,
+    });
+    setSelectedIds(new Set());
+    setSelecting(false);
+    setSimilarPairs((prev) =>
+      prev.filter((p) => p.left !== right.id && p.right !== right.id),
+    );
+    setSimilarPhotoRefreshToken((n) => n + 1);
+    showToast("已归并并保留所选主版本，所有原件均保留");
+    scheduleSettledSimilarRefresh();
+  }
+
   useEffect(() => {
     if (route.view !== "similar") return;
-    const media = route.similarMedia || "photo";
-    if (similarMediaRef.current !== media) setLastIgnoredPair(null);
-    similarMediaRef.current = media;
-    void fetchSimilarCandidates(similarSource, "", false, 0, dinoScoreRange, dinoPageSize);
+    if (similarMediaRef.current !== similarQuery.media) setLastSimilarUndo(null);
+    similarMediaRef.current = similarQuery.media;
+    void fetchSimilarCandidates(similarQuery);
     return () => {
       similarRequestIdRef.current++;
       similarRequestRef.current?.abort();
       similarRequestRef.current = null;
     };
-  }, [route.view, route.similarMedia, similarSource, dinoScoreRange, dinoPageSize]);
+  }, [
+    route.view,
+    similarQuery.media,
+    similarQuery.source,
+    similarQuery.page,
+    similarQuery.pageSize,
+    similarQuery.scoreRange[0],
+    similarQuery.scoreRange[1],
+    similarQuery.timeRelation,
+    similarQuery.albumRelation,
+    similarQuery.sort,
+  ]);
 
   const timelineGroups = useMemo<TimelineAssetGroup[]>(() => {
     const map = new Map<string, CatalogAsset[]>();
@@ -1108,7 +1334,15 @@ function AuraApplication() {
             const [idA, idB] = [...selectedIds];
             const left = assets.find((asset) => asset.id === idA);
             const right = assets.find((asset) => asset.id === idB);
-            if (left && right) setComparePair({ left, right });
+            if (left && right) {
+              setCompareSession({
+                queue: [{ left, right }],
+                index: 0,
+                allowDismiss: false,
+                allowTrash: route.view !== "trash",
+                allowMerge: true,
+              });
+            }
           }}>
             <Columns2 size={15} /><span>对比所选</span>
           </ActionButton>
@@ -1539,93 +1773,42 @@ function AuraApplication() {
               onCatalogMutated={() => void refreshBoundedCatalog()}
             />
           ) : isSimilarityView ? (
-            <SimilarWorkspaceView
-              video={isVideoSimilarity}
-              onSelectMedia={(similarMedia) => updateRoute((prev) => ({
-                ...prev, similarMedia, similarSource: prev.similarSource || "dhash",
-              }), "push")}
-              source={similarSource}
-              onSelectSource={(similarSource) => updateRoute((prev) => ({ ...prev, similarSource }), "push")}
+            <SimilarWorkspace
+              query={similarQuery}
               pairs={similarPairs}
               assetsMap={similarAssets}
-              counts={similarCounts[route.similarMedia || "photo"]}
-              paginationTotal={similarResultsMatch ? similarTotal
-                : dinoScoreRange[0] === .7 && dinoScoreRange[1] === 1 ? similarCounts[route.similarMedia || "photo"]?.dino : undefined}
-              pageSize={dinoPageSize}
-              onSelectPageSize={setDinoPageSize}
-              resultsSource={similarResultScope?.source || similarSource}
-              resultsVideo={similarResultScope ? similarResultScope.media === "video" : isVideoSimilarity}
-              hasResults={!!similarResultScope}
-              resultsStale={!similarResultsMatch}
-              scoreRange={dinoScoreRange}
-              onSelectScoreRange={setDinoScoreRange}
+              counts={similarCounts[similarQuery.media]}
+              total={similarTotal}
+              resultsQuery={similarResultQuery}
+              hasResults={!!similarResultQuery}
               error={similarError}
-              onRetry={() => {
-                const page = similarPageRef.current;
-                void fetchSimilarCandidates(page.source, page.appendCursor || page.cursor, !!page.appendCursor,
-                  page.pageIndex, page.scoreRange, page.pageSize);
-              }}
               photoIndex={similarIndexes.photo}
               videoIndex={similarIndexes.video}
-              pageIndex={similarResultsMatch ? dinoPageIdx : 0}
-              hasNextPage={!!similarNext}
-              loading={similarLoading || (!similarResultsMatch && !similarError)}
-              ignoringKey={ignoringKey}
-              lastIgnoredPair={lastIgnoredPair}
-              onSelectDinoPage={(nextIdx) => {
-                if (!similarResultsMatch || similarRequestRef.current || ignoringKey) return;
-                if (nextIdx === dinoPageIdx) return;
-                if (nextIdx < 0 || nextIdx >= Math.max(1, Math.ceil(similarTotal / dinoPageSize))) return;
-                void fetchSimilarCandidates("dino", "", false, nextIdx);
-              }}
-              onAppendDhash={() => {
-                if (similarSource !== "dhash" || !similarNext || !similarResultsMatch || similarRequestRef.current || ignoringKey) return;
-                void fetchSimilarCandidates("dhash", similarNext, true);
-              }}
+              loading={similarLoading}
+              busyPairKeys={busyPairKeys}
+              batchBusy={batchSimilarBusy}
+              lastUndo={lastSimilarUndo}
+              onChangeQuery={updateSimilarQuery}
+              onRetry={() => void fetchSimilarCandidates(similarQuery)}
               onOpenHistory={() => setHistoryKind("similar")}
-              onOpenAsset={(asset) => {
-                setViewerGroup(null);
+              onOpenAsset={(asset, group) => {
+                setViewerGroup(group);
                 setOpenAssetObj(asset);
                 updateRoute((prev) => ({ ...prev, asset: asset.id }), "push");
               }}
-              onComparePair={(left, right, evidence) => setComparePair({ left, right, evidence })}
+              onOpenCompareQueue={(queue, startIndex) =>
+                setCompareSession({
+                  queue,
+                  index: startIndex,
+                  allowDismiss: true,
+                  allowTrash: true,
+                  allowMerge: true,
+                })
+              }
               onMergePair={(left, right) => setMergePair({ left, right })}
-              onIgnorePair={async (pair) => {
-                const key = `${pair.left}:${pair.right}`;
-                setIgnoringKey(key);
-                try {
-                  await requestJson("similar/ignore", {
-                    left: pair.left,
-                    right: pair.right,
-                  });
-                  setLastIgnoredPair(pair);
-                  setSimilarPairs((prev) =>
-                    prev.filter((p) => !(p.left === pair.left && p.right === pair.right)),
-                  );
-                  await refreshBoundedCatalog();
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err), true);
-                } finally {
-                  setIgnoringKey("");
-                }
-              }}
-              onUndoIgnore={async (pair) => {
-                const key = `${pair.left}:${pair.right}`;
-                setIgnoringKey(key);
-                try {
-                  await requestJson(
-                    "similar/ignore",
-                    { left: pair.left, right: pair.right },
-                    "DELETE",
-                  );
-                  setLastIgnoredPair(null);
-                  await refreshBoundedCatalog();
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err), true);
-                } finally {
-                  setIgnoringKey("");
-                }
-              }}
+              onDismissPair={dismissSimilarPair}
+              onBatchDismiss={batchDismissSimilarPairs}
+              onUndoDismiss={undoDismissBatch}
             />
           ) : isAlbumOverview ? (
             albums.length > 0 || albumGroups.length > 0 ? (
@@ -1900,20 +2083,34 @@ function AuraApplication() {
       </MotionPresence>
 
       <MotionPresence present={!!similarPhoto} variant="panel">
-        {similarPhoto && <SimilarPhotosModal asset={similarPhoto.asset} initialSource={similarPhoto.source}
-          currentAlbumId={route.view === "albums" ? route.album : undefined}
-          covered={similarPhoto.viewing || !!comparePair}
-          onClose={() => setSimilarPhoto(null)}
-          onOpenAsset={(target, group) => {
-            setSimilarPhoto(previous => previous ? { ...previous, viewing: true } : null);
-            setViewerGroup(group);
-            setOpenAssetObj(target);
-            updateRoute((prev) => ({ ...prev, asset: target.id }), "push");
-          }}
-          onCompare={(target, evidence) => {
-            setSimilarPhoto(null);
-            setComparePair({ left: similarPhoto.asset, right: target, evidence });
-          }} />}
+        {similarPhoto && (
+          <SimilarPhotosModal
+            asset={similarPhoto.asset}
+            initialSource={similarPhoto.source}
+            currentAlbumId={route.view === "albums" ? route.album : undefined}
+            covered={similarPhoto.viewing || !!compareSession || !!mergePair}
+            refreshToken={similarPhotoRefreshToken}
+            busyPairKeys={busyPairKeys}
+            onClose={() => setSimilarPhoto(null)}
+            onOpenAsset={(target, group) => {
+              setSimilarPhoto((previous) => (previous ? { ...previous, viewing: true } : null));
+              setViewerGroup(group);
+              setOpenAssetObj(target);
+              updateRoute((prev) => ({ ...prev, asset: target.id }), "push");
+            }}
+            onCompareQueue={(queue, startIndex) =>
+              setCompareSession({
+                queue,
+                index: startIndex,
+                allowDismiss: true,
+                allowTrash: true,
+                allowMerge: true,
+              })
+            }
+            onMergePair={(left, right) => setMergePair({ left, right })}
+            onDismissPair={dismissSimilarPair}
+          />
+        )}
       </MotionPresence>
 
       {/* Lightbox Viewer & Inspector */}
@@ -1922,7 +2119,7 @@ function AuraApplication() {
           <LightboxStudio
             asset={openAssetObj}
             currentAlbumId={route.view === "albums" ? route.album : undefined}
-            covered={!!similarPhoto && !similarPhoto.viewing}
+            covered={(!!similarPhoto && !similarPhoto.viewing) || !!compareSession}
             neighbors={viewerAssets}
             positionIndex={openAssetIndex}
             totalLoaded={viewerAssets.length}
@@ -1972,7 +2169,15 @@ function AuraApplication() {
             }
             onOpenAlbumAdd={() => setAlbumModal({ kind: "add", assets: [openAssetObj.id] })}
             onOpenSimilar={openSimilarPhotos}
-            onOpenCompare={(left, right) => setComparePair({ left, right })}
+            onOpenCompare={(left, right) =>
+              setCompareSession({
+                queue: [{ left, right }],
+                index: 0,
+                allowDismiss: false,
+                allowTrash: left.id !== right.id,
+                allowMerge: left.id !== right.id,
+              })
+            }
             onOpenSplitHistory={() => setHistoryKind("split")}
             onRequestPurge={(target) => setPurgeTargets([target])}
             onCatalogMutated={refreshBoundedCatalog}
@@ -1981,41 +2186,35 @@ function AuraApplication() {
         )}
       </MotionPresence>
 
-      {/* Photo Comparison Studio */}
-      <MotionPresence present={!!comparePair}>
-        {comparePair && (
-          comparePair.left.kind === "video" && comparePair.right.kind === "video" ?
-          <VideoComparisonModal left={comparePair.left} right={comparePair.right} evidence={comparePair.evidence}
-            onClose={() => setComparePair(null)}
-            onMergePair={(left, right) => { setComparePair(null); setMergePair({ left, right }); }} /> :
-          <PhotoComparisonModal
-            left={comparePair.left}
-            right={comparePair.right}
-            onMergePair={(left, right) => {
-              setComparePair(null);
-              setMergePair({ left, right });
-            }}
-            onClose={() => setComparePair(null)}
+      {/* Unified Darkroom Comparison Studio (Photo + Video) */}
+      <MotionPresence present={!!compareSession}>
+        {compareSession && (
+          <ComparisonStudio
+            session={compareSession}
+            onClose={() => setCompareSession(null)}
+            onMergeWithPrimary={mergePairWithPrimary}
+            onDismissPair={(pair) => dismissSimilarPair(pair)}
+            onTrashAsset={trashAssetWithUndo}
+            onNotify={showToast}
           />
         )}
       </MotionPresence>
 
       <MotionPresence present={!!mergePair}>
         {mergePair && (
-          <MergePhotosModal left={mergePair.left} right={mergePair.right}
+          <MergePhotosModal
+            left={mergePair.left}
+            right={mergePair.right}
             onClose={() => setMergePair(null)}
             onMerge={async (primary) => {
               setBatchBusy(true);
               try {
-                await requestJson(`assets/${mergePair.left.id}/merge`, { other: mergePair.right.id, primary });
-                setSelectedIds(new Set());
-                setSelecting(false);
-                showToast("已归并并保留所选主版本，所有原件均保留");
-                await refreshBoundedCatalog();
+                await mergePairWithPrimary(mergePair.left, mergePair.right, primary);
               } finally {
                 setBatchBusy(false);
               }
-            }} />
+            }}
+          />
         )}
       </MotionPresence>
 
@@ -2024,11 +2223,19 @@ function AuraApplication() {
         {historyKind && (
           <CurationHistoryModal
             initialKind={historyKind}
-            covered={!!comparePair || !!openAssetObj}
+            covered={!!compareSession || !!openAssetObj}
             onClose={() => setHistoryKind(null)}
             onCatalogMutated={refreshBoundedCatalog}
             onOpenAsset={(item) => updateRoute((prev) => ({ ...prev, asset: item.id }), "push")}
-            onComparePair={(left, right) => setComparePair({ left, right })}
+            onComparePair={(left, right) =>
+              setCompareSession({
+                queue: [{ left, right }],
+                index: 0,
+                allowDismiss: false,
+                allowTrash: true,
+                allowMerge: true,
+              })
+            }
             onNotify={showToast}
           />
         )}
@@ -2142,6 +2349,19 @@ function AuraApplication() {
             aria-live="polite"
           >
             <span>{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                className="aura-toast-action"
+                onClick={() => {
+                  const fn = toast.action!.onClick;
+                  setToast(null);
+                  void fn();
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
             <button type="button" aria-label="关闭提示" onClick={() => setToast(null)}>
               <X size={14} />
             </button>

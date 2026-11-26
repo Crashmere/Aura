@@ -98,6 +98,8 @@ func (l *Library) Handler(frontend fs.FS) http.Handler {
 	r.Post("/api/splits/{id}/restore", l.restoreSplit)
 	r.Post("/api/similar/ignore", l.ignoreSimilar)
 	r.Delete("/api/similar/ignore", l.ignoreSimilar)
+	r.Post("/api/similar/ignore/batch", l.ignoreSimilarBatch)
+	r.Delete("/api/similar/ignore/batch", l.ignoreSimilarBatch)
 	r.Get("/api/jobs", l.jobs)
 	r.Post("/api/files/retry", l.retryErrors)
 	r.Post("/api/files/{hash}/retry", l.retry)
@@ -271,6 +273,10 @@ func (l *Library) detail(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		fail(w, 404, "照片不存在")
 		return
+	}
+	single := []Asset{a}
+	if err := l.addAssetSimilarCounts(r.Context(), single); err == nil {
+		a = single[0]
 	}
 	files, e := l.Files(a.ID)
 	if e != nil {

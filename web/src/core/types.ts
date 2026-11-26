@@ -229,10 +229,27 @@ export interface CandidatePair {
 
 export type SimilarityScoreRange = [number, number];
 
+export type SimilarTimeRelation = "all" | "close" | "sameDay" | "crossDay";
+export type SimilarAlbumRelation = "all" | "sameAlbum" | "outsideSameAlbum" | "unfiled";
+export type SimilarSortMode = "default" | "timeDiffAsc" | "capturedDesc";
+
+export interface ComparisonQueueItem {
+  left: CatalogAsset;
+  right: CatalogAsset;
+  evidence?: CandidatePair;
+}
+
+export interface BatchIgnoreResponse {
+  ignored: boolean;
+  count: number;
+  pairs: { left: string; right: string }[];
+}
+
 export interface AssetSimilarPage extends CursorPage<CandidatePair> {
   index?: DinoIndexStatus;
   assets: Record<string, CatalogAsset>;
   total: number;
+  counts?: Record<"dhash" | "dino", number>;
 }
 
 export interface SimilarCandidatesPage extends AssetSimilarPage {

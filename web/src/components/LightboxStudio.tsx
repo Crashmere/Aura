@@ -337,6 +337,8 @@ export function LightboxStudio({
     return priFile ? projectVersionAsAsset(detail.asset, priFile, files) : detail.asset;
   }, [detail, asset, files]);
   const assetAlbums = (detail?.asset || asset).albums || [];
+  const similarCounts = detail?.asset.similarCounts || asset.similarCounts;
+  const totalSimilarCount = (similarCounts?.dhash || 0) + (similarCounts?.dino || 0);
 
   async function locateAsset(albumId: string) {
     if (locating || isLocked) return;
@@ -950,10 +952,19 @@ export function LightboxStudio({
           )}
 
           {!asset.trashedAt && (
-            <RoundIconButton title="查看相似照片" disabled={isLocked}
-              onClick={() => onOpenSimilar(asset)}>
-              <Sparkles size={18} />
-            </RoundIconButton>
+            <button
+              type="button"
+              className={`icon-btn lightbox-similar-btn mobile-viewer-similar ${totalSimilarCount > 0 ? "has-similar" : ""}`}
+              title={totalSimilarCount > 0 ? `查看相似照片（${totalSimilarCount} 项候选）` : "查看相似照片"}
+              aria-label={totalSimilarCount > 0 ? `查看相似照片，共 ${totalSimilarCount} 项候选` : "查看相似照片"}
+              disabled={isLocked}
+              onClick={() => onOpenSimilar(detail?.asset || asset)}
+            >
+              <Sparkles size={17} />
+              {totalSimilarCount > 0 && (
+                <span className="lightbox-similar-count">{totalSimilarCount}</span>
+              )}
+            </button>
           )}
 
           <a
@@ -1043,10 +1054,14 @@ export function LightboxStudio({
                   {!asset.trashedAt && (
                     <button type="button" role="menuitem" disabled={isLocked} onClick={() => {
                       setMoreMenuOpen(false);
-                      onOpenSimilar(asset);
+                      onOpenSimilar(detail?.asset || asset);
                     }}>
                       <Sparkles size={14} />
-                      <span>查看相似照片</span>
+                      <span>
+                        {totalSimilarCount > 0
+                          ? `查看相似${asset.kind === "video" ? "视频" : "照片"} (${totalSimilarCount})`
+                          : `查看相似${asset.kind === "video" ? "视频" : "照片"}`}
+                      </span>
                     </button>
                   )}
                   <div className="dropdown-group-label">清晰图加载策略</div>

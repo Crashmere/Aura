@@ -193,6 +193,16 @@ func (l *Library) assetSimilar(w http.ResponseWriter, r *http.Request) {
 		return a.ID < b.ID
 	}
 	sort.Slice(pairs, func(i, j int) bool { return less(position(pairs[i]), position(pairs[j])) })
+	otherSource := "dino"
+	if source == "dino" {
+		otherSource = "dhash"
+	}
+	otherPairs, err := l.assetSimilarPairs(r.Context(), id, otherSource, excluded)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	counts := map[string]int{source: len(pairs), otherSource: len(otherPairs)}
 	if source == "dino" {
 		pairs = filterSimilarScores(pairs, minScore, maxScore)
 	}
@@ -221,7 +231,7 @@ func (l *Library) assetSimilar(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	out := map[string]any{"items": items, "assets": cards, "next": next, "total": len(pairs)}
+	out := map[string]any{"items": items, "assets": cards, "next": next, "total": len(pairs), "counts": counts}
 	if source == "dino" {
 		out["index"] = l.dinoSnapshot()
 	}

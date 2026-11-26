@@ -288,7 +288,7 @@
     {
       "method": "GET",
       "path": "/api/similar",
-      "description": "分别分页查询算法判定与 DINO 智能推荐，复用候选索引并附照片卡片和异步进度；仅供人工核对"
+      "description": "按页码分页、时间/相片集关系筛选与排序查询照片与视频的算法判定和 DINO 智能推荐；仅供人工核对"
     },
     {
       "method": "POST",
@@ -299,6 +299,16 @@
       "method": "DELETE",
       "path": "/api/similar/ignore",
       "description": "撤销指定相似候选的忽略决定"
+    },
+    {
+      "method": "POST",
+      "path": "/api/similar/ignore/batch",
+      "description": "原子批量忽略 1-200 组相似候选，不合并或删除原件"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/similar/ignore/batch",
+      "description": "原子批量撤销 1-200 组相似候选的忽略决定"
     },
     {
       "method": "GET",

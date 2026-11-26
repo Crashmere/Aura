@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type similarItem struct {
@@ -68,6 +69,315 @@ func (l *Library) ignoredPairs() (map[string]bool, error) {
 	return ignored, rows.Err()
 }
 
+type similarQueryOptions struct {
+	TimeRelation  string
+	AlbumRelation string
+	Sort          string
+}
+
+func (o similarQueryOptions) active() bool {
+	return o.TimeRelation != "all" || o.AlbumRelation != "all" || o.Sort != "default"
+}
+
+func parseSimilarQueryOptions(q url.Values) (similarQueryOptions, error) {
+	opts := similarQueryOptions{
+		TimeRelation:  q.Get("timeRelation"),
+		AlbumRelation: q.Get("albumRelation"),
+		Sort:          q.Get("sort"),
+	}
+	if opts.TimeRelation == "" {
+		opts.TimeRelation = "all"
+	}
+	if opts.AlbumRelation == "" {
+		opts.AlbumRelation = "all"
+	}
+	if opts.Sort == "" {
+		opts.Sort = "default"
+	}
+	switch opts.TimeRelation {
+	case "all", "close", "sameDay", "crossDay":
+	default:
+		return opts, fmt.Errorf("拍摄时间关系筛选无效")
+	}
+	switch opts.AlbumRelation {
+	case "all", "sameAlbum", "outsideSameAlbum", "unfiled":
+	default:
+		return opts, fmt.Errorf("相片集关系筛选无效")
+	}
+	switch opts.Sort {
+	case "default", "timeDiffAsc", "capturedDesc":
+	default:
+		return opts, fmt.Errorf("排序方式无效")
+	}
+	if q.Get("cursor") != "" && opts.active() {
+		return opts, fmt.Errorf("筛选与排序需配合页码分页使用，不能与游标同时使用")
+	}
+	return opts, nil
+}
+
+type similarAssetMeta struct {
+	CapturedAt string
+	Time       time.Time
+	HasTime    bool
+	Day        string
+	Albums     map[string]bool
+}
+
+func parseCapturedInstant(raw string) (time.Time, bool, string) {
+	if raw == "" {
+		return time.Time{}, false, ""
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, true, t.In(time.Local).Format("2006-01-02")
+	}
+	if len(raw) >= 10 && raw[4] == '-' && raw[7] == '-' {
+		return time.Time{}, false, raw[:10]
+	}
+	return time.Time{}, false, ""
+}
+
+func (l *Library) similarAssetMetaMap(ctx context.Context) (map[string]similarAssetMeta, error) {
+	value, err := l.cachedCatalog(ctx, "similar-asset-meta", "library", func() (any, error) {
+		rows, err := l.DB.QueryContext(ctx, `SELECT id,captured_at FROM assets WHERE trashed_at=''`)
+		if err != nil {
+			return nil, err
+		}
+		meta := map[string]similarAssetMeta{}
+		for rows.Next() {
+			var id, captured string
+			if err = rows.Scan(&id, &captured); err != nil {
+				break
+			}
+			t, hasTime, day := parseCapturedInstant(captured)
+			meta[id] = similarAssetMeta{
+				CapturedAt: captured,
+				Time:       t,
+				HasTime:    hasTime,
+				Day:        day,
+			}
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		arows, err := l.DB.QueryContext(ctx, `SELECT asset_id,album_id FROM album_assets`)
+		if err != nil {
+			return nil, err
+		}
+		for arows.Next() {
+			var assetID, albumID string
+			if err = arows.Scan(&assetID, &albumID); err != nil {
+				break
+			}
+			entry, ok := meta[assetID]
+			if !ok {
+				continue
+			}
+			if entry.Albums == nil {
+				entry.Albums = map[string]bool{}
+			}
+			entry.Albums[albumID] = true
+			meta[assetID] = entry
+		}
+		if err == nil {
+			err = arows.Err()
+		}
+		arows.Close()
+		if err != nil {
+			return nil, err
+		}
+		return meta, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return value.(map[string]similarAssetMeta), nil
+}
+
+func shareAnyAlbum(a, b map[string]bool) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	for id := range a {
+		if b[id] {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Library) filterAndSortSimilarPairs(ctx context.Context, pairs []similarPair, opts similarQueryOptions) ([]similarPair, error) {
+	if !opts.active() {
+		return pairs, nil
+	}
+	meta, err := l.similarAssetMetaMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]similarPair, 0, len(pairs))
+	for _, pair := range pairs {
+		left := meta[pair.Left]
+		right := meta[pair.Right]
+		switch opts.TimeRelation {
+		case "close":
+			if !left.HasTime || !right.HasTime {
+				continue
+			}
+			diff := left.Time.Sub(right.Time)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 5*time.Minute {
+				continue
+			}
+		case "sameDay":
+			if left.Day == "" || right.Day == "" || left.Day != right.Day {
+				continue
+			}
+		case "crossDay":
+			if left.Day == "" || right.Day == "" || left.Day == right.Day {
+				continue
+			}
+		}
+		switch opts.AlbumRelation {
+		case "sameAlbum":
+			if !shareAnyAlbum(left.Albums, right.Albums) {
+				continue
+			}
+		case "outsideSameAlbum":
+			if shareAnyAlbum(left.Albums, right.Albums) {
+				continue
+			}
+		case "unfiled":
+			if len(left.Albums) > 0 && len(right.Albums) > 0 {
+				continue
+			}
+		}
+		filtered = append(filtered, pair)
+	}
+	if opts.Sort == "default" || len(filtered) <= 1 {
+		return filtered, nil
+	}
+	type sortEntry struct {
+		pair       similarPair
+		hasDiff    bool
+		diffNanos  int64
+		hasMaxTime bool
+		maxTime    int64
+		minTime    int64
+		maxDay     string
+	}
+	entries := make([]sortEntry, len(filtered))
+	for i, pair := range filtered {
+		left := meta[pair.Left]
+		right := meta[pair.Right]
+		e := sortEntry{pair: pair}
+		if left.HasTime && right.HasTime {
+			e.hasDiff = true
+			e.hasMaxTime = true
+			lNano, rNano := left.Time.UnixNano(), right.Time.UnixNano()
+			if lNano >= rNano {
+				e.diffNanos = lNano - rNano
+				e.maxTime, e.minTime = lNano, rNano
+			} else {
+				e.diffNanos = rNano - lNano
+				e.maxTime, e.minTime = rNano, lNano
+			}
+		} else if left.HasTime {
+			e.hasMaxTime = true
+			e.maxTime = left.Time.UnixNano()
+		} else if right.HasTime {
+			e.hasMaxTime = true
+			e.maxTime = right.Time.UnixNano()
+		}
+		if left.Day >= right.Day {
+			e.maxDay = left.Day
+		} else {
+			e.maxDay = right.Day
+		}
+		entries[i] = e
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		switch opts.Sort {
+		case "timeDiffAsc":
+			if a.hasDiff != b.hasDiff {
+				return a.hasDiff
+			}
+			if a.hasDiff && a.diffNanos != b.diffNanos {
+				return a.diffNanos < b.diffNanos
+			}
+			if a.pair.Score != b.pair.Score {
+				return a.pair.Score > b.pair.Score
+			}
+			if a.pair.Distance != b.pair.Distance {
+				return a.pair.Distance < b.pair.Distance
+			}
+		case "capturedDesc":
+			if a.hasMaxTime != b.hasMaxTime {
+				return a.hasMaxTime
+			}
+			if a.hasMaxTime && a.maxTime != b.maxTime {
+				return a.maxTime > b.maxTime
+			}
+			if a.maxDay != b.maxDay {
+				return a.maxDay > b.maxDay
+			}
+			if a.hasDiff && b.hasDiff && a.minTime != b.minTime {
+				return a.minTime > b.minTime
+			}
+			if a.pair.Score != b.pair.Score {
+				return a.pair.Score > b.pair.Score
+			}
+			if a.pair.Distance != b.pair.Distance {
+				return a.pair.Distance < b.pair.Distance
+			}
+		}
+		if a.pair.Left != b.pair.Left {
+			return a.pair.Left < b.pair.Left
+		}
+		return a.pair.Right < b.pair.Right
+	})
+	for i, e := range entries {
+		filtered[i] = e.pair
+	}
+	return filtered, nil
+}
+
+func (l *Library) buildDHashPairs(ctx context.Context) ([]similarPair, error) {
+	value, err := l.cachedCatalog(ctx, "dhash-index", "library", func() (any, error) { return l.buildDHashIndex(ctx) })
+	if err != nil {
+		return nil, err
+	}
+	index := value.(*dhashIndex)
+	ignored, err := l.ignoredPairs()
+	if err != nil {
+		return nil, err
+	}
+	items := []similarPair{}
+	for i := range index.items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		item := index.items[i]
+		matches := index.matches(i)
+		sort.Slice(matches, func(a, b int) bool { return matches[a].Item.ID < matches[b].Item.ID })
+		for _, match := range matches {
+			if ignored[pairKey(item.ID, match.Item.ID)] {
+				continue
+			}
+			items = append(items, similarPair{Left: match.Item.ID, Right: item.ID, Distance: match.Distance, Source: "dhash"})
+		}
+	}
+	return items, nil
+}
+
 func (l *Library) similar(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("media") == "video" {
@@ -85,7 +395,37 @@ func (l *Library) similar(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "相似类型无效")
 		return
 	}
+	opts, err := parseSimilarQueryOptions(q)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
 	paged := q.Get("paged") == "true"
+	if paged && (q.Has("page") || opts.active()) {
+		limit := pageLimit(q, 50, 240)
+		value, err := l.cachedCatalog(r.Context(), "dhash-pairs", "review", func() (any, error) { return l.buildDHashPairs(r.Context()) })
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		pairs, err := l.filterAndSortSimilarPairs(r.Context(), value.([]similarPair), opts)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		start, page, err := similarNumberedPage(q, len(pairs), limit)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		if page == 0 {
+			page = 1
+		}
+		end := min(len(pairs), start+limit)
+		items := pairs[start:end]
+		l.writeSimilar(w, r, items, "", true, false, len(pairs), page, limit)
+		return
+	}
 	limit := 100
 	cursorDate, cursorItem, cursorMatch := "", "", ""
 	if paged {
@@ -194,6 +534,11 @@ func (l *Library) similarDINO(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	opts, err := parseSimilarQueryOptions(q)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
 	limit := 100
 	paged := q.Get("paged") == "true"
 	if paged {
@@ -217,6 +562,11 @@ func (l *Library) similarDINO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pairs := filterSimilarScores(value.([]similarPair), minScore, maxScore)
+	pairs, err = l.filterAndSortSimilarPairs(r.Context(), pairs, opts)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
 	start, page, err := similarNumberedPage(q, len(pairs), limit)
 	if err != nil {
 		fail(w, 400, err)
@@ -231,7 +581,7 @@ func (l *Library) similarDINO(w http.ResponseWriter, r *http.Request) {
 	end := min(len(pairs), start+limit)
 	items := pairs[start:end]
 	next := ""
-	if end < len(pairs) && len(items) > 0 {
+	if !opts.active() && end < len(pairs) && len(items) > 0 {
 		last := items[len(items)-1]
 		next = base64.RawURLEncoding.EncodeToString([]byte(marshal(map[string]any{"score": last.Score, "left": last.Left, "right": last.Right})))
 	}
@@ -437,4 +787,110 @@ func (l *Library) ignoreSimilar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ignored": ignored})
+}
+
+func (l *Library) ignoreSimilarBatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Pairs []similarPair `json:"pairs"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if len(body.Pairs) == 0 || len(body.Pairs) > 200 {
+		fail(w, 400, "每次请选择 1-200 组相似候选")
+		return
+	}
+	seen := map[string]bool{}
+	normalized := make([]similarPair, 0, len(body.Pairs))
+	for _, p := range body.Pairs {
+		if !validID.MatchString(p.Left) || !validID.MatchString(p.Right) || p.Left == p.Right {
+			fail(w, 400, "候选组包含无效的照片标识")
+			return
+		}
+		left, right := p.Left, p.Right
+		if left > right {
+			left, right = right, left
+		}
+		key := left + "|" + right
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		normalized = append(normalized, similarPair{Left: left, Right: right})
+	}
+	ignored := r.Method == http.MethodPost
+	action := "similar-restore"
+	if ignored {
+		action = "similar-ignore"
+	}
+	tx, e := l.DB.BeginTx(r.Context(), nil)
+	if e != nil {
+		fail(w, 500, e)
+		return
+	}
+	defer tx.Rollback()
+	activeAssets := map[string]bool{}
+	if ignored {
+		idSet := map[string]bool{}
+		for _, p := range normalized {
+			idSet[p.Left] = true
+			idSet[p.Right] = true
+		}
+		args := make([]any, 0, len(idSet))
+		for id := range idSet {
+			args = append(args, id)
+		}
+		rows, err := tx.QueryContext(r.Context(), "SELECT id FROM assets WHERE trashed_at='' AND id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+")", args...)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				break
+			}
+			activeAssets[id] = true
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	applied := make([]map[string]string, 0, len(normalized))
+	eligible := 0
+	ts := now()
+	for _, p := range normalized {
+		if ignored && (!activeAssets[p.Left] || !activeAssets[p.Right]) {
+			continue
+		}
+		eligible++
+		var previous string
+		err := tx.QueryRowContext(r.Context(), `SELECT action FROM decisions WHERE action IN ('similar-ignore','similar-restore')
+ AND json_extract(detail,'$.left')=? AND json_extract(detail,'$.right')=? ORDER BY created_at DESC,id DESC LIMIT 1`, p.Left, p.Right).Scan(&previous)
+		if err != nil && err != sql.ErrNoRows {
+			fail(w, 500, err)
+			return
+		}
+		if previous != action {
+			if _, err = tx.ExecContext(r.Context(), "INSERT INTO decisions(id,action,detail,created_at) VALUES(?,?,?,?)", ID(), action, marshal(map[string]string{"left": p.Left, "right": p.Right}), ts); err != nil {
+				fail(w, 500, err)
+				return
+			}
+			applied = append(applied, map[string]string{"left": p.Left, "right": p.Right})
+		}
+	}
+	if ignored && eligible == 0 {
+		fail(w, 404, "所选候选照片不存在或已移入最近删除")
+		return
+	}
+	if e = tx.Commit(); e != nil {
+		fail(w, 500, e)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ignored": ignored, "count": len(applied), "pairs": applied})
 }

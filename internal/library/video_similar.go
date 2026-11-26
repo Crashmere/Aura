@@ -141,6 +141,11 @@ func (l *Library) similarVideo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	opts, err := parseSimilarQueryOptions(q)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
 	var cursor similarPair
 	if raw := q.Get("cursor"); raw != "" {
 		data, err := base64.RawURLEncoding.DecodeString(raw)
@@ -163,6 +168,11 @@ func (l *Library) similarVideo(w http.ResponseWriter, r *http.Request) {
 			pairs = append(pairs, pair)
 		}
 	}
+	pairs, err = l.filterAndSortSimilarPairs(r.Context(), pairs, opts)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
 	limit := pageLimit(q, 20, 100)
 	start, page, err := similarNumberedPage(q, len(pairs), limit)
 	if err != nil {
@@ -178,7 +188,7 @@ func (l *Library) similarVideo(w http.ResponseWriter, r *http.Request) {
 	end := min(len(pairs), start+limit)
 	items := pairs[start:end]
 	next := ""
-	if end < len(pairs) && len(items) > 0 {
+	if !opts.active() && end < len(pairs) && len(items) > 0 {
 		next = base64.RawURLEncoding.EncodeToString([]byte(marshal(items[len(items)-1])))
 	}
 	ids := map[string]bool{}

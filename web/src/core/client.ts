@@ -156,6 +156,188 @@ export function compareCaptureTimes(left: string, right: string): -1 | 0 | 1 | n
   return firstFraction === secondFraction ? 0 : firstFraction < secondFraction ? -1 : 1;
 }
 
+export interface CaptureTimeDelta {
+  order: -1 | 0 | 1 | null;
+  diffMs: number | null;
+  isClose: boolean;
+  isSameDay: boolean;
+  shortLabel: string;
+  detailLabel: string;
+}
+
+function parseCaptureEpochMs(iso: string): number | null {
+  const match = captureTimePattern.exec(iso);
+  if (!match) return null;
+  const base = Date.parse(`${match[1]}T${match[2]}${match[4]}`);
+  if (!Number.isFinite(base)) return null;
+  const ms = match[3] ? Number(match[3].slice(0, 3).padEnd(3, "0")) : 0;
+  return base + ms;
+}
+
+function captureLocalDay(iso: string): string {
+  const ms = parseCaptureEpochMs(iso);
+  if (ms !== null) return formatIsoDayLocal(new Date(ms));
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "";
+}
+
+function formatDurationDelta(ms: number): string {
+  if (ms < 100) return `${Math.max(1, Math.round(ms))} 毫秒`;
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1)} 秒`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec} 秒`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) return remSec ? `${totalMin} 分 ${remSec} 秒` : `${totalMin} 分钟`;
+  const totalHrs = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHrs < 24) return remMin ? `${totalHrs} 小时 ${remMin} 分` : `${totalHrs} 小时`;
+  const totalDays = Math.floor(totalHrs / 24);
+  const remHrs = totalHrs % 24;
+  if (totalDays < 7) return remHrs ? `${totalDays} 天 ${remHrs} 小时` : `${totalDays} 天`;
+  if (totalDays < 365) return `${totalDays} 天`;
+  const years = Math.floor(totalDays / 365);
+  const months = Math.floor((totalDays % 365) / 30);
+  return months ? `${years} 年 ${months} 个月` : `${years} 年`;
+}
+
+export function formatCaptureTimeDelta(left: string, right: string): CaptureTimeDelta {
+  const order = compareCaptureTimes(left, right);
+  const leftDay = captureLocalDay(left);
+  const rightDay = captureLocalDay(right);
+  const isSameDay = !!leftDay && leftDay === rightDay;
+  const leftMs = parseCaptureEpochMs(left);
+  const rightMs = parseCaptureEpochMs(right);
+
+  if (order !== null && leftMs !== null && rightMs !== null) {
+    if (order === 0) {
+      return {
+        order: 0,
+        diffMs: 0,
+        isClose: true,
+        isSameDay: true,
+        shortLabel: "同一时刻",
+        detailLabel: "拍摄时间完全一致",
+      };
+    }
+    const diffMs = Math.abs(leftMs - rightMs);
+    const span = diffMs === 0 ? "不足 1 毫秒" : formatDurationDelta(diffMs);
+    const earlier = order === -1 ? "A" : "B";
+    return {
+      order,
+      diffMs,
+      isClose: diffMs <= 5 * 60 * 1000,
+      isSameDay,
+      shortLabel: diffMs === 0 ? "< 1 毫秒" : `相差 ${span}`,
+      detailLabel: `${earlier} 早 ${span}`,
+    };
+  }
+
+  if (leftDay && rightDay) {
+    if (leftDay === rightDay) {
+      return {
+        order: 0,
+        diffMs: 0,
+        isClose: false,
+        isSameDay: true,
+        shortLabel: "同一天",
+        detailLabel: "同一天拍摄",
+      };
+    }
+    const dLeft = Date.parse(`${leftDay}T00:00:00Z`);
+    const dRight = Date.parse(`${rightDay}T00:00:00Z`);
+    if (Number.isFinite(dLeft) && Number.isFinite(dRight)) {
+      const diffMs = Math.abs(dLeft - dRight);
+      const dayOrder: -1 | 1 = dLeft < dRight ? -1 : 1;
+      const span = formatDurationDelta(diffMs);
+      return {
+        order: dayOrder,
+        diffMs,
+        isClose: false,
+        isSameDay: false,
+        shortLabel: `相差 ${span}`,
+        detailLabel: `${dayOrder === -1 ? "A" : "B"} 早 ${span}`,
+      };
+    }
+  }
+
+  return {
+    order: null,
+    diffMs: null,
+    isClose: false,
+    isSameDay: false,
+    shortLabel: "",
+    detailLabel: "",
+  };
+}
+
+export function formatShortCaptureTime(iso: string): string {
+  const match = captureTimePattern.exec(iso);
+  if (match) {
+    return `${match[1]} ${match[2].slice(0, 5)}`;
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "未知时间";
+}
+
+export function formatLocalCaptureTime(iso: string): string {
+  const match = captureTimePattern.exec(iso);
+  if (!match) return iso || "未知时间";
+  const base = Date.parse(`${match[1]}T${match[2]}${match[4]}`);
+  if (!Number.isFinite(base)) return iso;
+  const d = new Date(base);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fraction = match[3] ? `.${match[3]}` : "";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${fraction}`;
+}
+
+export function fileExtensionLabel(name: string, mime?: string): string {
+  const ext = name.includes(".") ? name.split(".").pop()?.trim().toUpperCase() || "" : "";
+  if (ext && ext.length <= 6 && /^[A-Z0-9]+$/.test(ext)) {
+    if (ext === "JPEG") return "JPG";
+    return ext;
+  }
+  if (mime) {
+    const sub = mime.split("/")[1]?.toUpperCase() || "";
+    if (sub === "QUICKTIME") return "MOV";
+    if (sub === "JPEG") return "JPG";
+    if (sub) return sub.slice(0, 6);
+  }
+  return "";
+}
+
+export function pickRecommendedPrimary(left: CatalogAsset, right: CatalogAsset): {
+  side: "left" | "right";
+  reason: string;
+} {
+  const ld = orientedDimensions(left);
+  const rd = orientedDimensions(right);
+  const lPx = ld.width * ld.height;
+  const rPx = rd.width * rd.height;
+  if (lPx !== rPx) {
+    return lPx > rPx
+      ? { side: "left", reason: "像素更高" }
+      : { side: "right", reason: "像素更高" };
+  }
+  if ((left.kind === "live") !== (right.kind === "live")) {
+    return left.kind === "live"
+      ? { side: "left", reason: "保留实况" }
+      : { side: "right", reason: "保留实况" };
+  }
+  if (left.size !== right.size) {
+    return left.size > right.size
+      ? { side: "left", reason: "原件更大" }
+      : { side: "right", reason: "原件更大" };
+  }
+  if (left.variants !== right.variants) {
+    return left.variants > right.variants
+      ? { side: "left", reason: "版本更全" }
+      : { side: "right", reason: "版本更全" };
+  }
+  const timeOrder = compareCaptureTimes(left.capturedAt, right.capturedAt);
+  if (timeOrder === -1) return { side: "left", reason: "拍摄更早" };
+  if (timeOrder === 1) return { side: "right", reason: "拍摄更早" };
+  return { side: "left", reason: "默认主版本" };
+}
+
 export function describeOriginalRole(file: StoredFile): string {
   const mapping: Record<string, string> = {
     originalPhoto: "原始照片",

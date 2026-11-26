@@ -1,6 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { buildMediaUrl } from "./client";
-import type { CatalogAsset, LibraryTelemetry, WorkspaceViewId } from "./types";
+import type {
+  CatalogAsset,
+  LibraryTelemetry,
+  SimilarAlbumRelation,
+  SimilarSortMode,
+  SimilarTimeRelation,
+  WorkspaceViewId,
+} from "./types";
 
 // ============================================================================
 // 1. Extensible Workspace Module Registry
@@ -286,6 +293,13 @@ export interface WorkspaceRouteState {
   view: WorkspaceViewId;
   similarMedia?: "photo" | "video";
   similarSource?: "dhash" | "dino";
+  similarPage?: number;
+  similarPageSize?: 20 | 50 | 100;
+  similarMinScore?: number;
+  similarMaxScore?: number;
+  similarTimeRelation?: SimilarTimeRelation;
+  similarAlbumRelation?: SimilarAlbumRelation;
+  similarSort?: SimilarSortMode;
   album: string;
   query: string;
   from: string;
@@ -298,6 +312,29 @@ export interface WorkspaceRouteState {
 const cleanIsoDate = (raw: string | null): string =>
   raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "";
 
+const VALID_TIME_RELATIONS = new Set<SimilarTimeRelation>(["all", "close", "sameDay", "crossDay"]);
+const VALID_ALBUM_RELATIONS = new Set<SimilarAlbumRelation>(["all", "sameAlbum", "outsideSameAlbum", "unfiled"]);
+const VALID_SIMILAR_SORTS = new Set<SimilarSortMode>(["default", "timeDiffAsc", "capturedDesc"]);
+
+function parsePositiveInt(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
+
+function parseSimilarPageSize(raw: string | null): 20 | 50 | 100 {
+  if (raw === "50") return 50;
+  if (raw === "100") return 100;
+  return 20;
+}
+
+function parseSimilarScoreBound(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0.7 || n > 1) return fallback;
+  return Math.round(n * 1000) / 1000;
+}
+
 export function readRouteFromWindow(): WorkspaceRouteState {
   const params = new URLSearchParams(window.location.search);
   const rawView = params.get("view") || "all";
@@ -308,6 +345,15 @@ export function readRouteFromWindow(): WorkspaceRouteState {
   if (!params.has("albumState") && params.get("unfiled") === "1") {
     filters.albumState = "none";
   }
+  let similarMinScore = parseSimilarScoreBound(params.get("minScore"), 0.7);
+  let similarMaxScore = parseSimilarScoreBound(params.get("maxScore"), 1);
+  if (similarMinScore > similarMaxScore) {
+    similarMinScore = 0.7;
+    similarMaxScore = 1;
+  }
+  const rawTimeRel = params.get("timeRelation") as SimilarTimeRelation | null;
+  const rawAlbumRel = params.get("albumRelation") as SimilarAlbumRelation | null;
+  const rawSort = params.get("sort") as SimilarSortMode | null;
   return {
     view,
     similarMedia: view === "similar"
@@ -315,6 +361,19 @@ export function readRouteFromWindow(): WorkspaceRouteState {
       : undefined,
     similarSource: view === "similar"
       ? (params.get("source") === "dino" ? "dino" : "dhash")
+      : undefined,
+    similarPage: view === "similar" ? parsePositiveInt(params.get("page"), 1) : undefined,
+    similarPageSize: view === "similar" ? parseSimilarPageSize(params.get("pageSize")) : undefined,
+    similarMinScore: view === "similar" ? similarMinScore : undefined,
+    similarMaxScore: view === "similar" ? similarMaxScore : undefined,
+    similarTimeRelation: view === "similar"
+      ? (rawTimeRel && VALID_TIME_RELATIONS.has(rawTimeRel) ? rawTimeRel : "all")
+      : undefined,
+    similarAlbumRelation: view === "similar"
+      ? (rawAlbumRel && VALID_ALBUM_RELATIONS.has(rawAlbumRel) ? rawAlbumRel : "all")
+      : undefined,
+    similarSort: view === "similar"
+      ? (rawSort && VALID_SIMILAR_SORTS.has(rawSort) ? rawSort : "default")
       : undefined,
     album: view === "albums" ? params.get("album") || "" : "",
     query: params.get("q") || "",
@@ -332,6 +391,25 @@ export function syncRouteToWindow(state: WorkspaceRouteState, mode: "push" | "re
   if (state.view === "similar") {
     if (state.similarMedia === "video") params.set("media", "video");
     if (state.similarSource === "dino") params.set("source", "dino");
+    if (state.similarPage && state.similarPage > 1) params.set("page", String(state.similarPage));
+    if (state.similarPageSize && state.similarPageSize !== 20) params.set("pageSize", String(state.similarPageSize));
+    if (state.similarSource === "dino") {
+      if (state.similarMinScore !== undefined && state.similarMinScore > 0.7) {
+        params.set("minScore", String(state.similarMinScore));
+      }
+      if (state.similarMaxScore !== undefined && state.similarMaxScore < 1) {
+        params.set("maxScore", String(state.similarMaxScore));
+      }
+    }
+    if (state.similarTimeRelation && state.similarTimeRelation !== "all") {
+      params.set("timeRelation", state.similarTimeRelation);
+    }
+    if (state.similarAlbumRelation && state.similarAlbumRelation !== "all") {
+      params.set("albumRelation", state.similarAlbumRelation);
+    }
+    if (state.similarSort && state.similarSort !== "default") {
+      params.set("sort", state.similarSort);
+    }
   }
   if (state.view === "albums" && state.album) params.set("album", state.album);
   if (state.query) params.set("q", state.query);
