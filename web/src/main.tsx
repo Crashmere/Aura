@@ -12,6 +12,7 @@ import {
   CheckSquare,
   CloudUpload,
   Columns2,
+  FolderInput,
   FolderMinus,
   FolderOpen,
   FolderPlus,
@@ -162,6 +163,7 @@ function AuraApplication() {
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
   const [albumActionsSheetOpen, setAlbumActionsSheetOpen] = useState(false);
+  const [mobileAlbumCreateOpen, setMobileAlbumCreateOpen] = useState(false);
   const [mobileDateSheetOpen, setMobileDateSheetOpen] = useState(false);
   const [monthPreferredYear, setMonthPreferredYear] = useState("");
   const [visibleTimelineDate, setVisibleTimelineDate] = useState("");
@@ -242,6 +244,8 @@ function AuraApplication() {
   // Selection state
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [albumSelecting, setAlbumSelecting] = useState(false);
+  const [albumSelectedIds, setAlbumSelectedIds] = useState<Set<string>>(new Set());
   const lastClickedIdRef = useRef<string>("");
   const [batchBusy, setBatchBusy] = useState(false);
 
@@ -249,10 +253,16 @@ function AuraApplication() {
     setViewSettingsOpen(false);
     setBatchMenuOpen(false);
     setAlbumActionsSheetOpen(false);
+    setMobileAlbumCreateOpen(false);
     setMobileDateSheetOpen(false);
     setVisibleTimelineDate("");
     setSimilarSelecting(false);
   }, [route.view, route.album, selecting, compact]);
+
+  useEffect(() => {
+    setAlbumSelecting(false);
+    setAlbumSelectedIds(new Set());
+  }, [route.view, route.album]);
 
   // Persist sidebar collapsed state and support '[' shortcut on desktop
   const toggleSidebarCollapsed = useCallback(() => {
@@ -1249,6 +1259,8 @@ function AuraApplication() {
     setMobileNavOpen(false);
     setSelecting(false);
     setSelectedIds(new Set());
+    setAlbumSelecting(false);
+    setAlbumSelectedIds(new Set());
     setSearchDraft("");
     updateRoute(
       () => ({
@@ -1408,6 +1420,7 @@ function AuraApplication() {
   );
 
   const isAlbumDetail = route.view === "albums" && !!route.album;
+  const anyDockSelecting = (selecting && isGalleryView) || (albumSelecting && isAlbumOverview);
 
   const headerRightSlot =
     route.view === "similar" ? (
@@ -1446,7 +1459,7 @@ function AuraApplication() {
   return (
     <CurrentAlbumContext value={route.view === "albums" ? route.album : ""}>
     <div
-      className={`aura-shell${selecting ? " is-selecting" : ""}${sidebarCollapsed && !compact ? " is-sidebar-collapsed" : ""}${route.view === "similar" && similarSelecting ? " has-similar-batch" : ""}`}
+      className={`aura-shell${anyDockSelecting ? " is-selecting" : ""}${sidebarCollapsed && !compact ? " is-sidebar-collapsed" : ""}${route.view === "similar" && similarSelecting ? " has-similar-batch" : ""}`}
       onDrop={(e) => {
         e.preventDefault();
         setDragHover(false);
@@ -1487,6 +1500,9 @@ function AuraApplication() {
             selecting={selecting}
             selectedCount={selectedIds.size}
             hasAssets={assets.length > 0}
+            hasAlbums={albums.length > 0}
+            albumSelecting={albumSelecting}
+            albumSelectedCount={albumSelectedIds.size}
             monthsCount={months.length}
             monthRailOpen={monthRailOpen}
             activeChipCount={activeChips.length + (route.from || route.to ? 1 : 0)}
@@ -1525,9 +1541,19 @@ function AuraApplication() {
                 setSelecting(true);
               }
             }}
+            onToggleAlbumSelecting={() => {
+              if (albumSelecting) {
+                setAlbumSelecting(false);
+                setAlbumSelectedIds(new Set());
+              } else {
+                setAlbumSelecting(true);
+              }
+            }}
+            onOpenMobileAlbumCreate={() => setMobileAlbumCreateOpen(true)}
             onOpenGroupCreate={() => setAlbumModal({ kind: "group-create" })}
             onOpenAlbumCreate={() => setAlbumModal({ kind: "create" })}
             onOpenAlbumPick={() => activeAlbumDetail && setAlbumModal({ kind: "pick", album: activeAlbumDetail })}
+            onOpenAlbumMove={() => activeAlbumDetail && setAlbumModal({ kind: "move", albums: [activeAlbumDetail] })}
             onOpenAlbumRename={() => activeAlbumDetail && setAlbumModal({ kind: "rename", album: activeAlbumDetail })}
             onOpenAlbumDelete={() => activeAlbumDetail && setAlbumModal({ kind: "delete", album: activeAlbumDetail })}
             onOpenSplitHistory={() => setHistoryKind("split")}
@@ -1662,6 +1688,11 @@ function AuraApplication() {
               <AlbumsCollectionGrid
                 albums={albums}
                 groups={albumGroups}
+                compact={compact}
+                selecting={albumSelecting}
+                selectedIds={albumSelectedIds}
+                onSelectingChange={setAlbumSelecting}
+                onSelectedIdsChange={setAlbumSelectedIds}
                 onAction={setAlbumModal}
                 onUpdated={fetchOverview}
                 onNotify={showToast}
@@ -1738,9 +1769,11 @@ function AuraApplication() {
                   <h2>
                     {hasAnyFilter
                       ? "没有符合筛选条件的照片"
-                      : route.view === "trash"
-                        ? "最近删除为空"
-                        : "此处暂无照片"}
+                      : isAlbumDetail && activeAlbumDetail
+                        ? "此相片集还没有照片"
+                        : route.view === "trash"
+                          ? "最近删除为空"
+                          : "此处暂无照片"}
                   </h2>
                   {hasAnyFilter ? (
                     <ActionButton
@@ -1757,6 +1790,23 @@ function AuraApplication() {
                     >
                       清除全部筛选条件
                     </ActionButton>
+                  ) : isAlbumDetail && activeAlbumDetail ? (
+                    <>
+                      <p>从照片库挑选已有照片，或直接导入新照片到此相片集。</p>
+                      <div className="empty-state-actions">
+                        <ActionButton
+                          variant="primary"
+                          onClick={() => setAlbumModal({ kind: "pick", album: activeAlbumDetail })}
+                        >
+                          <Plus size={16} />
+                          <span>添加照片</span>
+                        </ActionButton>
+                        <ActionButton onClick={() => setUploadHubTab("files")}>
+                          <CloudUpload size={16} />
+                          <span>导入到此相片集</span>
+                        </ActionButton>
+                      </div>
+                    </>
                   ) : (
                     route.view === "all" && (
                       <ActionButton variant="primary" onClick={() => setUploadHubTab("files")}>
@@ -1883,6 +1933,21 @@ function AuraApplication() {
         </MobileActionSheet>}
       </MotionPresence>
 
+      <MotionPresence present={compact && mobileAlbumCreateOpen && isAlbumOverview} variant="menu">
+        {compact && mobileAlbumCreateOpen && isAlbumOverview && (
+          <MobileActionSheet title="新建" onClose={() => setMobileAlbumCreateOpen(false)}>
+            <div className="mobile-view-actions" onClick={() => setMobileAlbumCreateOpen(false)}>
+              <ActionButton onClick={() => setAlbumModal({ kind: "create" })}>
+                <Plus size={17} /><span>新建相片集</span>
+              </ActionButton>
+              <ActionButton onClick={() => setAlbumModal({ kind: "group-create" })}>
+                <FolderPlus size={17} /><span>新建分组</span>
+              </ActionButton>
+            </div>
+          </MobileActionSheet>
+        )}
+      </MotionPresence>
+
       <MotionPresence present={compact && albumActionsSheetOpen && isAlbumDetail && !!activeAlbumDetail} variant="menu">
         {compact && albumActionsSheetOpen && isAlbumDetail && activeAlbumDetail && (
           <MobileActionSheet title="相片集操作" onClose={() => setAlbumActionsSheetOpen(false)}>
@@ -1892,6 +1957,9 @@ function AuraApplication() {
               </ActionButton>
               <ActionButton onClick={() => setUploadHubTab("files")}>
                 <CloudUpload size={17} /><span>导入到此相片集</span>
+              </ActionButton>
+              <ActionButton onClick={() => setAlbumModal({ kind: "move", albums: [activeAlbumDetail] })}>
+                <FolderInput size={17} /><span>移动到分组</span>
               </ActionButton>
               <ActionButton onClick={() => setAlbumModal({ kind: "rename", album: activeAlbumDetail })}>
                 <Pencil size={17} /><span>重命名相片集</span>
@@ -2095,8 +2163,10 @@ function AuraApplication() {
           <AlbumActionModal
             state={albumModal}
             groups={albumGroups}
+            allAlbums={albums}
+            compact={compact}
             onClose={() => setAlbumModal(null)}
-            onSaved={(savedAlbum) => {
+            onSaved={(savedAlbum, meta) => {
               const kind = albumModal.kind;
               setAlbumModal(null);
               if (kind === "group-create") {
@@ -2105,11 +2175,23 @@ function AuraApplication() {
                 setSelectedIds(new Set());
                 setSelecting(false);
                 showToast(`已从所选相片集移出 ${albumModal.assets.length} 项`);
+              } else if (kind === "add") {
+                setSelectedIds(new Set());
+                setSelecting(false);
+                showToast(
+                  meta?.addedCount && meta.addedCount > 1
+                    ? `已添加到 ${meta.addedCount} 个相片集`
+                    : savedAlbum
+                      ? `已添加到“${savedAlbum.name}”`
+                      : "已添加到相片集",
+                );
               } else if (kind === "group-rename") {
                 showToast("分组已重命名");
               } else if (kind === "group-delete") {
                 showToast("分组已删除，相片集已移至未分组");
               } else if (kind === "move") {
+                setAlbumSelectedIds(new Set());
+                setAlbumSelecting(false);
                 showToast("相片集分组已更新");
               } else if (kind === "delete") {
                 showToast("相片集已删除");

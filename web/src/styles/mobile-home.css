@@ -122,4 +122,72 @@
   .mobile-grid-settings .gallery-zoom button { width: 44px; height: 44px; flex-shrink: 0; }
   .mobile-grid-settings .gallery-zoom input { flex: 1; min-width: 0; height: 44px; }
   .mobile-view-actions .btn, .mobile-batch-actions .btn { justify-content: flex-start; min-height: 48px; }
+
+  /* Category 3: Albums Overview, 2-Column Grid, Group Headers & Bottom-Sheet Modals */
+  .albums-overview-toolbar { gap: 8px; }
+  .albums-search-box { width: 100%; flex: 1 1 100%; height: 44px; }
+  .albums-search-box input { font-size: 16px; }
+  .albums-search-box button { width: 34px; height: 34px; }
+  .albums-toolbar-actions { width: 100%; justify-content: flex-end; }
+  .albums-toolbar-actions .btn { min-height: 40px; }
+  .albums-group-pill { height: 34px; }
+
+  .album-group-header .icon-btn { width: 44px; height: 44px; }
+  .album-group-toggle { min-height: 44px; }
+  .album-group-select-btn { min-height: 44px; padding: 0 12px; }
+
+  .album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .album-card-meta { padding: 9px 10px 10px; }
+  .album-card-meta strong { font-size: 13.5px; }
+  .album-card-meta small { font-size: 11.5px; }
+
+  .album-more-btn {
+    opacity: 1;
+    top: 2px;
+    right: 2px;
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .album-more-btn::before {
+    content: "";
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(23, 23, 21, 0.56);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .album-more-btn > svg { position: relative; z-index: 1; }
+  .album-selection-mark { top: 6px; right: 6px; }
+
+  .album-scrim { align-items: flex-end; padding: 0; }
+  .album-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    animation: mobile-sheet-in 0.2s var(--ease-out);
+  }
+  .album-modal.photo-picker-modal { height: 90dvh; }
+  .album-modal .modal-header { padding: 10px 12px 10px 18px; }
+  .album-modal .modal-header .icon-btn { width: 44px; height: 44px; }
+  .album-modal .modal-footer {
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+  }
+  .album-modal .btn { min-height: 44px; }
+  .album-modal input { min-height: 44px; font-size: 16px; }
+  .album-modal .filter-select-trigger { height: 44px; font-size: 16px; }
+  .album-choice-search { height: 44px; }
+  .album-choice-search input { font-size: 16px; }
+  .album-choice-search button { width: 34px; height: 34px; }
+  .picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .picker-search-box { width: 100%; flex: 1 1 100%; height: 44px; }
+  .picker-search-box input { font-size: 16px; }
+  .picker-filter-pill { height: 36px; padding: 0 12px; }
+  .picker-day-select { min-height: 36px; padding: 4px 10px; }
 }

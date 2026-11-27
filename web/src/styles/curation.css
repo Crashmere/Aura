@@ -711,6 +711,15 @@ article.task-row:hover {
   max-width: 720px;
 }
 
+.album-scrim {
+  z-index: var(--z-modal-top);
+}
+
+.photo-picker-modal {
+  max-width: 820px;
+  height: min(820px, calc(100dvh - 40px));
+}
+
 .asset-similar-scrim {
   z-index: 75;
 }
@@ -1359,11 +1368,20 @@ article.task-row:hover {
   min-width: 0;
 }
 
-.filter-field select,
-.filter-range input,
 .album-name-field input,
 .album-name-field select,
 .upload-dates input {
+  height: 38px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 13.5px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.filter-field select,
+.filter-range input {
   height: 32px;
   padding: 0 8px;
   border-radius: 6px;

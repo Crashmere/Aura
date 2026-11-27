@@ -1,12 +1,26 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import React, {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
   Check,
   ChevronDown,
+  Folder,
   FolderInput,
   FolderOpen,
   GripVertical,
   Images,
+  Inbox,
   LoaderCircle,
   MoreHorizontal,
   Pencil,
@@ -17,10 +31,21 @@ import {
   X,
 } from "lucide-react";
 import { buildMediaUrl, requestJson } from "../core/client";
-import { CollapsibleRegion, useIsPresent } from "../core/motion";
+import { CollapsibleRegion, MotionPresence, useIsPresent } from "../core/motion";
 import type { AlbumGroup, AlbumItem, CatalogAsset } from "../core/types";
+import { MobileActionSheet } from "./MobileActionSheet";
 import { PhotoTile } from "./TimelineCanvas";
 import { createAlbumDragMotion } from "./albumDragMotion";
+import {
+  buildAlbumSections,
+  formatAlbumCounts,
+  groupAssetsByDay,
+  sortAlbums,
+  type AlbumSortMode,
+} from "./albums/albumHelpers";
+import { AlbumsOverviewToolbar } from "./albums/AlbumsOverviewToolbar";
+import { AlbumSelectionDock } from "./albums/AlbumSelectionDock";
+import { AlbumGroupFieldCustom } from "./albums/AlbumGroupFieldCustom";
 
 export type AlbumModalState =
   | { kind: "create"; assets?: string[]; groupId?: string }
@@ -44,21 +69,7 @@ function AlbumCoverThumb({
   onBrokenChange?: (broken: boolean) => void;
 }) {
   const [broken, setBroken] = useState(false);
-
-  useEffect(() => {
-    setBroken(false);
-    onBrokenChange?.(false);
-  }, [album, retrySeq]);
-
-  useEffect(() => {
-    if (!broken) return;
-    const handleOnline = () => {
-      setBroken(false);
-      onBrokenChange?.(false);
-    };
-    window.addEventListener("online", handleOnline);
-    return () => window.removeEventListener("online", handleOnline);
-  }, [broken, onBrokenChange]);
+  const [loaded, setLoaded] = useState(false);
 
   const coverSrc = album.cover
     ? buildMediaUrl(
@@ -69,21 +80,44 @@ function AlbumCoverThumb({
       ) + (retrySeq ? `&retry=${retrySeq}` : "")
     : "";
 
+  useEffect(() => {
+    setBroken(false);
+    setLoaded(false);
+    onBrokenChange?.(false);
+  }, [coverSrc]);
+
+  useEffect(() => {
+    if (!broken) return;
+    const handleOnline = () => {
+      setBroken(false);
+      setLoaded(false);
+      onBrokenChange?.(false);
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [broken, onBrokenChange]);
+
+  const hasCover = !!album.cover && !broken;
+
   return (
-    <span className="album-cover">
-      {album.cover && !broken ? (
+    <span
+      className={`album-cover${hasCover && !loaded ? " is-loading" : ""}${!hasCover ? " is-empty" : ""}`}
+    >
+      {hasCover ? (
         <img
           src={coverSrc}
           alt=""
           draggable={false}
           loading="lazy"
+          onLoad={() => setLoaded(true)}
           onError={() => {
             setBroken(true);
+            setLoaded(true);
             onBrokenChange?.(true);
           }}
         />
       ) : (
-        <Images size={32} strokeWidth={1.3} />
+        <Images size={30} strokeWidth={1.3} />
       )}
     </span>
   );
@@ -91,6 +125,7 @@ function AlbumCoverThumb({
 
 function AlbumGridCard({
   album,
+  compact,
   onSelect,
   onAction,
   selecting,
@@ -99,6 +134,7 @@ function AlbumGridCard({
   dragging,
 }: {
   album: AlbumItem;
+  compact: boolean;
   onSelect: (album: AlbumItem) => void;
   onAction: (state: AlbumModalState) => void;
   selecting: boolean;
@@ -121,44 +157,65 @@ function AlbumGridCard({
   }, [isPresent, selecting, dragging]);
 
   useLayoutEffect(() => {
-    if (!showMenu) return;
+    if (!showMenu || compact) return;
     const button = menuButtonRef.current;
     const menu = menuRef.current;
     if (!button || !menu) return;
-    // Render outside the collapsible group so its clipping cannot hide menu actions.
     const rect = button.getBoundingClientRect();
-    const above = rect.top - menu.offsetHeight - 8;
+    const below = rect.bottom + menu.offsetHeight + 8 <= window.innerHeight - 8;
     setMenuPosition({
-      top: Math.max(8, Math.min(above >= 8 ? above : rect.bottom + 8, window.innerHeight - menu.offsetHeight - 8)),
-      left: Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)),
+      top: below
+        ? rect.bottom + 6
+        : Math.max(8, rect.top - menu.offsetHeight - 6),
+      left: Math.max(
+        8,
+        Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8),
+      ),
     });
-  }, [showMenu]);
+  }, [showMenu, compact]);
 
   useEffect(() => {
-    if (!showMenu) return;
+    if (!showMenu || compact) return;
     const close = () => setMenuOpen(false);
     const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !menuRef.current?.contains(e.target) && !menuButtonRef.current?.contains(e.target)) close();
+      if (
+        e.target instanceof Node &&
+        !menuRef.current?.contains(e.target) &&
+        !menuButtonRef.current?.contains(e.target)
+      ) {
+        close();
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      ) {
+        return;
+      }
       e.preventDefault();
+      e.stopPropagation();
       close();
     };
     const onScroll = (e: Event) => {
       if (!(e.target instanceof Node) || !menuRef.current?.contains(e.target)) close();
     };
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
     };
-  }, [showMenu]);
+  }, [showMenu, compact]);
 
   function runAction(state: AlbumModalState) {
     setMenuOpen(false);
@@ -166,58 +223,149 @@ function AlbumGridCard({
   }
 
   return (
-    <div className="album-card-wrapper" data-album-id={album.id} data-album-dragging={dragging || undefined}>
-      <button type="button" className={`album-card ${selected ? "is-selected" : ""}`}
+    <div
+      className="album-card-wrapper"
+      data-album-id={album.id}
+      data-album-dragging={dragging || undefined}
+    >
+      <button
+        type="button"
+        className={`album-card ${selected ? "is-selected" : ""}`}
         onPointerDown={onDrag}
-        aria-pressed={selecting ? selected : undefined} onClick={() => onSelect(album)}>
+        aria-pressed={selecting ? selected : undefined}
+        onClick={() => onSelect(album)}
+      >
         <AlbumCoverThumb
           album={album}
           retrySeq={retrySeq}
           onBrokenChange={setBroken}
         />
         <div className="album-card-meta">
-          <strong>{album.name}</strong>
-          <small>{album.photos.toLocaleString("zh-CN")}张照片、{album.videos.toLocaleString("zh-CN")}个视频</small>
+          <strong title={album.name}>{album.name}</strong>
+          <small>{formatAlbumCounts(album)}</small>
         </div>
       </button>
+
       {selecting ? (
-        <span className={`album-selection-mark ${selected ? "is-selected" : ""}`} aria-hidden="true">
-          {selected && <Check size={16} />}
+        <span
+          className={`album-selection-mark ${selected ? "is-selected" : ""}`}
+          aria-hidden="true"
+        >
+          {selected && <Check size={14} strokeWidth={2.5} />}
         </span>
       ) : (
-        <button ref={menuButtonRef} type="button" className="album-more-btn" title="更多功能"
-          aria-label={`“${album.name}”的更多功能`} aria-haspopup="menu" aria-expanded={showMenu}
-          aria-controls={showMenu ? menuId : undefined} onClick={() => setMenuOpen((open) => !open)}>
-          <MoreHorizontal size={18} />
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="album-more-btn"
+          title="更多操作"
+          aria-label={`“${album.name}”的更多操作`}
+          aria-haspopup={compact ? "dialog" : "menu"}
+          aria-expanded={showMenu}
+          aria-controls={!compact && showMenu ? menuId : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuOpen((open) => !open);
+          }}
+        >
+          <MoreHorizontal size={16} />
         </button>
       )}
-      {showMenu && createPortal(
-        <div ref={menuRef} id={menuId} className="album-card-menu" role="menu"
-          aria-label={`“${album.name}”的更多功能`} style={menuPosition}>
-          <button type="button" role="menuitem" onClick={() => runAction({ kind: "pick", album })}>
-            <Plus size={16} />添加照片
-          </button>
-          <button type="button" role="menuitem" onClick={() => runAction({ kind: "move", albums: [album] })}>
-            <FolderInput size={16} />移动到分组
-          </button>
-          <button type="button" role="menuitem" onClick={() => runAction({ kind: "rename", album })}>
-            <Pencil size={16} />重命名相片集
-          </button>
-          <hr />
-          <button type="button" role="menuitem" className="is-danger" onClick={() => runAction({ kind: "delete", album })}>
-            <Trash2 size={16} />删除相片集
-          </button>
-        </div>, document.body,
-      )}
+
+      {!compact &&
+        showMenu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={menuId}
+            className="album-card-menu"
+            role="menu"
+            aria-label={`“${album.name}”的更多操作`}
+            style={menuPosition}
+          >
+            <button type="button" role="menuitem" onClick={() => runAction({ kind: "pick", album })}>
+              <Plus size={16} />
+              <span>添加照片</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => runAction({ kind: "move", albums: [album] })}
+            >
+              <FolderInput size={16} />
+              <span>移动到分组</span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => runAction({ kind: "rename", album })}>
+              <Pencil size={16} />
+              <span>重命名相片集</span>
+            </button>
+            <hr />
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              onClick={() => runAction({ kind: "delete", album })}
+            >
+              <Trash2 size={16} />
+              <span>删除相片集</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+
+      <MotionPresence present={compact && showMenu} variant="menu">
+        {compact && showMenu && (
+          <MobileActionSheet title={album.name} onClose={() => setMenuOpen(false)}>
+            <div className="mobile-view-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => runAction({ kind: "pick", album })}
+              >
+                <Plus size={17} />
+                <span>添加照片</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => runAction({ kind: "move", albums: [album] })}
+              >
+                <FolderInput size={17} />
+                <span>移动到分组</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => runAction({ kind: "rename", album })}
+              >
+                <Pencil size={17} />
+                <span>重命名相片集</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => runAction({ kind: "delete", album })}
+              >
+                <Trash2 size={17} />
+                <span>删除相片集</span>
+              </button>
+            </div>
+          </MobileActionSheet>
+        )}
+      </MotionPresence>
+
       {broken && (
         <button
           type="button"
           className="album-cover-retry"
           title="重新加载封面"
           aria-label="重新加载封面"
-          onClick={() => setRetrySeq((n) => n + 1)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setRetrySeq((n) => n + 1);
+          }}
         >
-          <RefreshCw size={15} />
+          <RefreshCw size={14} />
         </button>
       )}
     </div>
@@ -229,14 +377,28 @@ type OrganizationDrag =
   | { kind: "group"; id: string };
 
 type OrganizationPointer = {
-  item: OrganizationDrag; pointerId: number; source: HTMLElement;
-  startX: number; startY: number; x: number; y: number;
-  active: boolean; target: string | null; after: boolean;
-  pointerType: string; pressTimer?: number;
+  item: OrganizationDrag;
+  pointerId: number;
+  source: HTMLElement;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+  target: string | null;
+  after: boolean;
+  pointerType: string;
+  pressTimer?: number;
 };
 
-function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, after: boolean) => void) {
-  const [drag, setDrag] = useState<{ item: OrganizationDrag; target: string | null; after: boolean } | null>(null);
+function useOrganizationDrag(
+  onDrop: (drag: OrganizationDrag, target: string, after: boolean) => void,
+) {
+  const [drag, setDrag] = useState<{
+    item: OrganizationDrag;
+    target: string | null;
+    after: boolean;
+  } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const [motion] = useState(() => createAlbumDragMotion(() => root.current));
   const landing = useRef<(() => void) | null>(null);
@@ -248,9 +410,13 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
     const current = tracking.current;
     if (!current?.active) return;
     motion.move(current.x, current.y);
-    const section = document.elementFromPoint(current.x, current.y)?.closest<HTMLElement>("[data-album-group-id]");
+    const section = document
+      .elementFromPoint(current.x, current.y)
+      ?.closest<HTMLElement>("[data-album-group-id]");
     let target = section?.dataset.albumGroupId ?? null;
-    if (current.item.kind === "group" && (!target || target === current.item.id)) target = null;
+    if (current.item.kind === "group" && (!target || target === current.item.id)) {
+      target = null;
+    }
     const bounds = section?.getBoundingClientRect();
     const after = !!bounds && current.y > bounds.top + bounds.height / 2;
     if (target !== current.target || after !== current.after) {
@@ -276,18 +442,25 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
     cancelAnimationFrame(frame.current);
     clearTimeout(current?.pressTimer);
     motion.clearPreview();
-    // Pointer release after completion or cancellation must not also open the album.
     if (current?.active) ignoreClick.current = true;
-    if (current?.source.hasPointerCapture(current.pointerId)) current.source.releasePointerCapture(current.pointerId);
-    if (current && root.current?.hasPointerCapture(current.pointerId)) root.current.releasePointerCapture(current.pointerId);
+    if (current?.source.hasPointerCapture(current.pointerId)) {
+      current.source.releasePointerCapture(current.pointerId);
+    }
+    if (current && root.current?.hasPointerCapture(current.pointerId)) {
+      root.current.releasePointerCapture(current.pointerId);
+    }
     setDrag(null);
   }
 
   function activate(current: OrganizationPointer) {
     current.active = true;
-    // Keep capture on the stable list while cards and headers change their presentation.
     root.current?.setPointerCapture(current.pointerId);
-    motion.start(current.source, current.x, current.y, current.item.kind === "albums" ? current.item.ids.length : 1);
+    motion.start(
+      current.source,
+      current.x,
+      current.y,
+      current.item.kind === "albums" ? current.item.ids.length : 1,
+    );
     setDrag({ item: current.item, target: null, after: false });
     frame.current = requestAnimationFrame(scroll);
   }
@@ -302,19 +475,24 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
     const onKey = (e: KeyboardEvent) => {
       if (tracking.current && e.key === "Escape" && !e.isComposing) {
         e.preventDefault();
+        e.stopPropagation();
         cancel();
       }
     };
     const onTouchMove = (e: TouchEvent) => {
-      if (tracking.current?.active && tracking.current.pointerType === "touch") e.preventDefault();
+      if (tracking.current?.active && tracking.current.pointerType === "touch") {
+        e.preventDefault();
+      }
     };
-    const cancelPending = () => { if (tracking.current && !tracking.current.active) cancel(); };
-    window.addEventListener("keydown", onKey);
+    const cancelPending = () => {
+      if (tracking.current && !tracking.current.active) cancel();
+    };
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", cancel);
     window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("pointerup", cancelPending);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", cancel);
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("pointerup", cancelPending);
@@ -327,7 +505,9 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
   return {
     drag,
     root,
-    prepareDrop(ids: string[]) { landing.current = motion.captureDrop(ids); },
+    prepareDrop(ids: string[]) {
+      landing.current = motion.captureDrop(ids);
+    },
     start(e: ReactPointerEvent<HTMLButtonElement>, item: OrganizationDrag) {
       if (e.button !== 0 || tracking.current) return;
       if (e.pointerType !== "touch") {
@@ -335,13 +515,25 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
         e.currentTarget.setPointerCapture(e.pointerId);
       }
       e.stopPropagation();
-      const current: OrganizationPointer = { item, pointerId: e.pointerId, source: e.currentTarget,
-        startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
-        active: false, target: null, after: false, pointerType: e.pointerType };
+      const current: OrganizationPointer = {
+        item,
+        pointerId: e.pointerId,
+        source: e.currentTarget,
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: false,
+        target: null,
+        after: false,
+        pointerType: e.pointerType,
+      };
       tracking.current = current;
-      if (e.pointerType === "touch" && item.kind === "albums") current.pressTimer = window.setTimeout(() => {
-        if (tracking.current === current) activate(current);
-      }, 350);
+      if (e.pointerType === "touch" && item.kind === "albums") {
+        current.pressTimer = window.setTimeout(() => {
+          if (tracking.current === current) activate(current);
+        }, 350);
+      }
     },
     events: {
       onContextMenu(e: React.MouseEvent<HTMLDivElement>) {
@@ -351,18 +543,31 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
         if (!tracking.current) ignoreClick.current = false;
       },
       onClickCapture(e: React.MouseEvent<HTMLDivElement>) {
-        if (ignoreClick.current) { e.preventDefault(); e.stopPropagation(); ignoreClick.current = false; }
+        if (ignoreClick.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          ignoreClick.current = false;
+        }
       },
       onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
         const current = tracking.current;
         if (!current || current.pointerId !== e.pointerId) return;
         current.x = e.clientX;
         current.y = e.clientY;
-        if (!current.active && Math.hypot(current.x - current.startX, current.y - current.startY) >= 6) {
-          if (current.pointerType === "touch" && current.item.kind === "albums") { cancel(); return; }
+        if (
+          !current.active &&
+          Math.hypot(current.x - current.startX, current.y - current.startY) >= 6
+        ) {
+          if (current.pointerType === "touch" && current.item.kind === "albums") {
+            cancel();
+            return;
+          }
           activate(current);
         }
-        if (current.active) { e.preventDefault(); locate(); }
+        if (current.active) {
+          e.preventDefault();
+          locate();
+        }
       },
       onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
         const current = tracking.current;
@@ -370,14 +575,18 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
         locate();
         const { item, target, after, active } = current;
         if (active) {
-          setTimeout(() => { ignoreClick.current = false; }, 0);
+          setTimeout(() => {
+            ignoreClick.current = false;
+          }, 0);
         }
         cancel();
         if (active && target !== null) onDrop(item, target, after);
       },
       onPointerCancel: cancel,
       onLostPointerCapture(e: ReactPointerEvent<HTMLDivElement>) {
-        if (e.target === root.current && tracking.current?.pointerId === e.pointerId) cancel();
+        if (e.target === root.current && tracking.current?.pointerId === e.pointerId) {
+          cancel();
+        }
       },
     },
   };
@@ -386,6 +595,11 @@ function useOrganizationDrag(onDrop: (drag: OrganizationDrag, target: string, af
 export function AlbumsCollectionGrid({
   albums,
   groups,
+  compact,
+  selecting,
+  selectedIds,
+  onSelectingChange,
+  onSelectedIdsChange,
   onOpenAlbum,
   onAction,
   onUpdated,
@@ -393,71 +607,204 @@ export function AlbumsCollectionGrid({
 }: {
   albums: AlbumItem[];
   groups: AlbumGroup[];
+  compact: boolean;
+  selecting: boolean;
+  selectedIds: Set<string>;
+  onSelectingChange: (next: boolean) => void;
+  onSelectedIdsChange: (
+    next: Set<string> | ((prev: Set<string>) => Set<string>),
+  ) => void;
   onOpenAlbum: (album: AlbumItem) => void;
   onAction: (state: AlbumModalState) => void;
   onUpdated: () => Promise<void>;
   onNotify: (message: string, error?: boolean) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [assignments, setAssignments] = useState<Map<string, string>>(new Map());
   const [groupOrder, setGroupOrder] = useState<string[] | null>(null);
-  const dragging = useOrganizationDrag((item, target, after) => { void drop(item, target, after); });
-  const shownAlbums = albums.map((album) => assignments.has(album.id) ? { ...album, groupId: assignments.get(album.id)! } : album);
-  const ranks = new Map(groupOrder?.map((id, index) => [id, index]));
-  const shownGroups = [...groups].sort((a, b) => (ranks.get(a.id) ?? groups.length) - (ranks.get(b.id) ?? groups.length));
-  const draggedIds = new Set(dragging.drag?.item.kind === "albums" ? dragging.drag.item.ids : []);
-  const draggedGroups = new Set(shownAlbums.filter((album) => draggedIds.has(album.id)).map((album) => album.groupId));
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortMode, setSortMode] = useState<AlbumSortMode>("default");
+  const [groupFilter, setGroupFilter] = useState<string | null>(null);
+  const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null);
+  const [groupMenuPos, setGroupMenuPos] = useState({ top: 0, left: 0 });
+  const groupMenuBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const groupMenuRef = useRef<HTMLDivElement>(null);
+
+  const dragging = useOrganizationDrag((item, target, after) => {
+    void drop(item, target, after);
+  });
+
+  const shownAlbums = useMemo(
+    () =>
+      albums.map((album) =>
+        assignments.has(album.id)
+          ? { ...album, groupId: assignments.get(album.id)! }
+          : album,
+      ),
+    [albums, assignments],
+  );
+
+  const shownGroups = useMemo(() => {
+    const ranks = new Map(groupOrder?.map((id, index) => [id, index]));
+    return [...groups].sort(
+      (a, b) =>
+        (ranks.get(a.id) ?? groups.length) - (ranks.get(b.id) ?? groups.length),
+    );
+  }, [groups, groupOrder]);
+
+  const draggedIds = new Set(
+    dragging.drag?.item.kind === "albums" ? dragging.drag.item.ids : [],
+  );
+  const draggedGroups = new Set(
+    shownAlbums
+      .filter((album) => draggedIds.has(album.id))
+      .map((album) => album.groupId),
+  );
 
   function isAlbumDropTarget(id: string) {
-    return dragging.drag?.item.kind === "albums" && dragging.drag.target === id &&
-      (draggedGroups.size > 1 || draggedGroups.size === 1 && !draggedGroups.has(id));
+    return (
+      dragging.drag?.item.kind === "albums" &&
+      dragging.drag.target === id &&
+      (draggedGroups.size > 1 ||
+        (draggedGroups.size === 1 && !draggedGroups.has(id)))
+    );
   }
 
   useEffect(() => {
-    // Keep confirmed optimistic moves visible until a refresh actually observes them.
     const current = new Map(albums.map((album) => [album.id, album.groupId]));
     setAssignments((prev) => {
-      const next = new Map([...prev].filter(([id, groupId]) => current.has(id) && current.get(id) !== groupId));
+      const next = new Map(
+        [...prev].filter(
+          ([id, groupId]) => current.has(id) && current.get(id) !== groupId,
+        ),
+      );
       return next.size === prev.size ? prev : next;
     });
-    setGroupOrder((prev) => prev?.join() === groups.map((group) => group.id).join() ? null : prev);
+    setGroupOrder((prev) =>
+      prev?.join() === groups.map((group) => group.id).join() ? null : prev,
+    );
   }, [albums, groups]);
 
-  async function drop(item: OrganizationDrag, target: string, after: boolean) {
-    if (busy) return;
-    const requested = new Set(item.kind === "albums" ? item.ids : []);
-    const ids = shownAlbums.filter((album) => requested.has(album.id) && album.groupId !== target).map((album) => album.id);
-    const order = shownGroups.map((group) => group.id).filter((id) => item.kind !== "group" || id !== item.id);
-    if (item.kind === "albums" && !ids.length) return;
-    if (item.kind === "group") {
-      const index = order.indexOf(target);
-      if (index < 0) return;
-      order.splice(index + (after ? 1 : 0), 0, item.id);
-      if (order.every((id, i) => id === shownGroups[i]?.id)) return;
+  useEffect(() => {
+    onSelectedIdsChange((prev) => {
+      const next = new Set([...prev].filter((id) => albums.some((a) => a.id === id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [albums, onSelectedIdsChange]);
+
+  useEffect(() => {
+    if (
+      groupFilter !== null &&
+      groupFilter !== "" &&
+      !groups.some((g) => g.id === groupFilter)
+    ) {
+      setGroupFilter(null);
     }
-    const previousAssignments = assignments, previousOrder = groupOrder;
-    dragging.prepareDrop(ids);
-    if (item.kind === "albums") {
-      setAssignments((prev) => { const next = new Map(prev); for (const id of ids) next.set(id, target); return next; });
-    } else setGroupOrder(order);
+  }, [groups, groupFilter]);
+
+  useEffect(() => {
+    if (!selecting) return;
+    setOpenGroupMenuId(null);
+  }, [selecting]);
+
+  useEffect(() => {
+    if (!selecting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        dragging.drag ||
+        openGroupMenuId
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      e.preventDefault();
+      onSelectingChange(false);
+      onSelectedIdsChange(new Set());
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selecting, dragging.drag, openGroupMenuId, onSelectingChange, onSelectedIdsChange]);
+
+  useLayoutEffect(() => {
+    if (!openGroupMenuId || compact) return;
+    const btn = groupMenuBtnRefs.current.get(openGroupMenuId);
+    const menu = groupMenuRef.current;
+    if (!btn || !menu) return;
+    const rect = btn.getBoundingClientRect();
+    const below = rect.bottom + menu.offsetHeight + 8 <= window.innerHeight - 8;
+    setGroupMenuPos({
+      top: below
+        ? rect.bottom + 6
+        : Math.max(8, rect.top - menu.offsetHeight - 6),
+      left: Math.max(
+        8,
+        Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8),
+      ),
+    });
+  }, [openGroupMenuId, compact]);
+
+  useEffect(() => {
+    if (!openGroupMenuId || compact) return;
+    const close = () => setOpenGroupMenuId(null);
+    const onPointerDown = (e: PointerEvent) => {
+      const btn = groupMenuBtnRefs.current.get(openGroupMenuId);
+      if (
+        e.target instanceof Node &&
+        !groupMenuRef.current?.contains(e.target) &&
+        !btn?.contains(e.target)
+      ) {
+        close();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !e.isComposing &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    };
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node) || !groupMenuRef.current?.contains(e.target)) {
+        close();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [openGroupMenuId, compact]);
+
+  async function commitGroupOrder(order: string[], idsToAnimate: string[] = []) {
+    if (busy) return;
+    const previousOrder = groupOrder;
+    dragging.prepareDrop(idsToAnimate);
+    setGroupOrder(order);
     setBusy(true);
     try {
-      if (item.kind === "albums") {
-        await requestJson("albums/group", { albums: ids, groupId: target || null }, "PATCH");
-        setSelected(new Set());
-        setSelecting(false);
-        onNotify("相片集已移动");
-      } else {
-        await requestJson("album-groups/order", { groups: order }, "PATCH");
-        onNotify("分组顺序已更新");
-      }
+      await requestJson("album-groups/order", { groups: order }, "PATCH");
+      onNotify("分组顺序已更新");
       await onUpdated();
     } catch (err) {
-      dragging.prepareDrop(ids);
-      setAssignments(previousAssignments);
+      dragging.prepareDrop(idsToAnimate);
       setGroupOrder(previousOrder);
       onNotify(err instanceof Error ? err.message : String(err), true);
       await onUpdated();
@@ -465,30 +812,116 @@ export function AlbumsCollectionGrid({
       setBusy(false);
     }
   }
-  useEffect(() => {
-    setSelected((prev) => new Set([...prev].filter((id) => albums.some((a) => a.id === id))));
-  }, [albums]);
 
-  const sections: {
-    id: string;
-    name: string;
-    group?: AlbumGroup;
-    albums: AlbumItem[];
-  }[] = shownGroups.map((group) => ({
-    id: group.id,
-    name: group.name,
-    group,
-    albums: shownAlbums.filter((album) => album.groupId === group.id),
-  }));
-  const ungrouped = shownAlbums.filter((album) => !groups.some((group) => group.id === album.groupId));
-  if (ungrouped.length || dragging.drag?.item.kind === "albums") sections.push({ id: "", name: "未分组", albums: ungrouped });
+  async function moveGroupByOffset(groupId: string, delta: -1 | 1) {
+    const order = shownGroups.map((g) => g.id);
+    const idx = order.indexOf(groupId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= order.length) return;
+    [order[idx], order[nextIdx]] = [order[nextIdx], order[idx]];
+    setOpenGroupMenuId(null);
+    await commitGroupOrder(order);
+  }
+
+  async function drop(item: OrganizationDrag, target: string, after: boolean) {
+    if (busy) return;
+    const requested = new Set(item.kind === "albums" ? item.ids : []);
+    const ids = shownAlbums
+      .filter((album) => requested.has(album.id) && album.groupId !== target)
+      .map((album) => album.id);
+    const order = shownGroups
+      .map((group) => group.id)
+      .filter((id) => item.kind !== "group" || id !== item.id);
+    if (item.kind === "albums" && !ids.length) return;
+    if (item.kind === "group") {
+      const index = order.indexOf(target);
+      if (index < 0) return;
+      order.splice(index + (after ? 1 : 0), 0, item.id);
+      if (order.every((id, i) => id === shownGroups[i]?.id)) return;
+      await commitGroupOrder(order, []);
+      return;
+    }
+    const previousAssignments = assignments;
+    dragging.prepareDrop(ids);
+    setAssignments((prev) => {
+      const next = new Map(prev);
+      for (const id of ids) next.set(id, target);
+      return next;
+    });
+    setBusy(true);
+    try {
+      await requestJson("albums/group", { albums: ids, groupId: target || null }, "PATCH");
+      onSelectedIdsChange(new Set());
+      onSelectingChange(false);
+      const targetName = shownGroups.find((g) => g.id === target)?.name || "未分组";
+      onNotify(`已移入“${targetName}”`);
+      await onUpdated();
+    } catch (err) {
+      dragging.prepareDrop(ids);
+      setAssignments(previousAssignments);
+      onNotify(err instanceof Error ? err.message : String(err), true);
+      await onUpdated();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isFiltered = !!normalizedQuery || groupFilter !== null;
+
+  const baseSections = useMemo(
+    () =>
+      buildAlbumSections(shownAlbums, shownGroups, {
+        includeEmptyGroups: true,
+        includeEmptyUngrouped: dragging.drag?.item.kind === "albums",
+      }),
+    [shownAlbums, shownGroups, dragging.drag],
+  );
+
+  const visibleSections = useMemo(() => {
+    const sections = baseSections
+      .filter((section) => groupFilter === null || section.id === groupFilter)
+      .map((section) => {
+        const groupMatches =
+          !normalizedQuery || section.name.toLowerCase().includes(normalizedQuery);
+        const filteredAlbums = groupMatches
+          ? section.albums
+          : section.albums.filter((album) =>
+              album.name.toLowerCase().includes(normalizedQuery),
+            );
+        return {
+          ...section,
+          albums: sortAlbums(filteredAlbums, sortMode),
+        };
+      });
+
+    if (!isFiltered) return sections;
+    return sections.filter((section) => section.albums.length > 0);
+  }, [baseSections, groupFilter, normalizedQuery, sortMode, isFiltered]);
+
+  const visibleAlbums = useMemo(
+    () => visibleSections.flatMap((section) => section.albums),
+    [visibleSections],
+  );
+
+  const allCollapsed =
+    visibleSections.length > 0 &&
+    visibleSections.every((section) => collapsed.has(section.id));
+
+  function toggleCollapseAll() {
+    if (allCollapsed) {
+      setCollapsed(new Set());
+    } else {
+      setCollapsed(new Set(visibleSections.map((s) => s.id)));
+    }
+  }
 
   function selectAlbum(album: AlbumItem) {
     if (!selecting) {
       onOpenAlbum(album);
       return;
     }
-    setSelected((prev) => {
+    onSelectedIdsChange((prev) => {
       const next = new Set(prev);
       if (next.has(album.id)) next.delete(album.id);
       else if (next.size < 1000) next.add(album.id);
@@ -496,169 +929,474 @@ export function AlbumsCollectionGrid({
     });
   }
 
-  return (
-    <div ref={dragging.root} className={`album-collections ${busy ? "is-busy" : ""}`} {...dragging.events}
-      data-organizing={!!dragging.drag || undefined} aria-busy={busy}>
-      {albums.length > 0 && (
-        <div className="album-organize-toolbar">
-          {selecting ? (
-            <>
-              <span>已选 {selected.size} 个相片集{selected.size === 1000 ? "，已达单次上限" : ""}</span>
-              <button type="button" className="btn" onClick={() => { setSelecting(false); setSelected(new Set()); }}>取消</button>
-              <button type="button" className="btn btn-primary" disabled={!selected.size}
-                onClick={() => onAction({ kind: "move", albums: albums.filter((a) => selected.has(a.id)) })}>
-                <FolderInput size={15} />移动到分组
-              </button>
-            </>
-          ) : (
-            <button type="button" className="btn" onClick={() => setSelecting(true)}>批量分组</button>
-          )}
-        </div>
-      )}
-      {sections.map((section) => (
-        <section key={section.id} className="album-group-section" data-album-group-id={section.id}
-          data-album-drop={isAlbumDropTarget(section.id) || undefined}
-          data-group-dragging={dragging.drag?.item.kind === "group" && dragging.drag.item.id === section.id || undefined}
-          data-sort-edge={dragging.drag?.item.kind === "group" && dragging.drag.target === section.id ? dragging.drag.after ? "after" : "before" : undefined}>
-          <header className="album-group-header">
-            {section.group && (
-              <button type="button" className="icon-btn group-drag-handle" title="拖动调整分组顺序"
-                aria-label={`拖动“${section.name}”调整分组顺序`} disabled={busy}
-                onPointerDown={(e) => dragging.start(e, { kind: "group", id: section.id })}>
-                <GripVertical size={17} />
-              </button>
-            )}
-            <button type="button" className="album-group-toggle" aria-expanded={!collapsed.has(section.id)}
-              aria-controls={`album-group-${section.id || "unfiled"}`}
-              onClick={() => setCollapsed((prev) => {
-                const next = new Set(prev);
-                if (next.has(section.id)) next.delete(section.id); else next.add(section.id);
-                return next;
-              })}>
-              <ChevronDown size={16} className={collapsed.has(section.id) ? "is-collapsed" : ""} />
-              <FolderOpen size={18} />
-              <h2>{section.name}</h2>
-              <small>{section.albums.length} 个相片集</small>
-            </button>
-            {!selecting && (
-              <div className="album-group-actions">
-                <button type="button" className="icon-btn" title="在此分组新建相片集"
-                  aria-label={`在“${section.name}”新建相片集`}
-                  onClick={() => onAction({ kind: "create", groupId: section.id })}><Plus size={16} /></button>
-                {section.group && (
-                  <>
-                    <button type="button" className="icon-btn" title="重命名分组" aria-label={`重命名“${section.name}”分组`}
-                      onClick={() => { if (section.group) onAction({ kind: "group-rename", group: section.group }); }}><Pencil size={15} /></button>
-                    <button type="button" className="icon-btn" title="删除分组" aria-label={`删除“${section.name}”分组`}
-                      onClick={() => { if (section.group) onAction({ kind: "group-delete", group: section.group }); }}><Trash2 size={15} /></button>
-                  </>
-                )}
-              </div>
-            )}
-            {isAlbumDropTarget(section.id) && (
-              <span className="album-group-drop-hint"><FolderInput size={14} />松开以移入此分组</span>
-            )}
-          </header>
-          <CollapsibleRegion open={!collapsed.has(section.id)} id={`album-group-${section.id || "unfiled"}`}>
-            {section.albums.length ? (
-              <div className="album-grid">
-                {section.albums.map((album) => (
-                  <AlbumGridCard key={album.id} album={album} onSelect={selectAlbum}
-                    dragging={draggedIds.has(album.id)}
-                    onAction={onAction}
-                    onDrag={(e) => {
-                      if (busy) return;
-                      const ids = selecting && selected.has(album.id) ? [...selected] : [album.id];
-                      dragging.start(e, { kind: "albums", ids });
-                    }}
-                    selecting={selecting} selected={selected.has(album.id)} />
-                ))}
-              </div>
-            ) : <p className="album-group-empty">此分组还没有相片集</p>}
-          </CollapsibleRegion>
-        </section>
-      ))}
-    </div>
-  );
-}
+  function toggleSectionSelection(sectionAlbums: AlbumItem[]) {
+    const allSelected =
+      sectionAlbums.length > 0 &&
+      sectionAlbums.every((a) => selectedIds.has(a.id));
+    onSelectedIdsChange((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const a of sectionAlbums) next.delete(a.id);
+      } else {
+        for (const a of sectionAlbums) {
+          if (next.size >= 1000) break;
+          next.add(a.id);
+        }
+      }
+      return next;
+    });
+  }
 
-function AlbumGroupField({
-  label,
-  groups,
-  value,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  groups: AlbumGroup[];
-  value: string;
-  disabled: boolean;
-  onChange: (id: string) => void;
-}) {
+  const activeMenuSection = openGroupMenuId
+    ? visibleSections.find((s) => s.id === openGroupMenuId && !!s.group)
+    : undefined;
+  const activeMenuGroupIdx = activeMenuSection
+    ? shownGroups.findIndex((g) => g.id === activeMenuSection.id)
+    : -1;
+
   return (
-    <label className="album-name-field">
-      <span>{label}</span>
-      <select aria-label={label} value={value} disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}>
-        <option value="">未分组</option>
-        {groups.map((group) => (
-          <option key={group.id} value={group.id}>{group.name}</option>
-        ))}
-      </select>
-    </label>
+    <div
+      ref={dragging.root}
+      className={`album-collections ${busy ? "is-busy" : ""}`}
+      {...dragging.events}
+      data-organizing={!!dragging.drag || undefined}
+      aria-busy={busy}
+    >
+      {(albums.length > 0 || groups.length > 0) && (
+        <AlbumsOverviewToolbar
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          sortMode={sortMode}
+          onSortModeChange={setSortMode}
+          sections={baseSections.map((s) => ({
+            id: s.id,
+            name: s.name,
+            count: s.albums.length,
+          }))}
+          totalAlbums={shownAlbums.length}
+          activeGroupFilter={groupFilter}
+          onGroupFilterChange={setGroupFilter}
+          allCollapsed={allCollapsed}
+          canToggleCollapseAll={visibleSections.length > 1}
+          onToggleCollapseAll={toggleCollapseAll}
+          compact={compact}
+        />
+      )}
+
+      {visibleSections.length === 0 && isFiltered ? (
+        <div className="empty-state">
+          <div className="empty-icon-ring">
+            <Search size={28} strokeWidth={1.3} />
+          </div>
+          <h2>没有找到匹配的相片集</h2>
+          <p>尝试更换关键词或清除分组筛选条件。</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setSearchQuery("");
+              setGroupFilter(null);
+            }}
+          >
+            清除筛选
+          </button>
+        </div>
+      ) : (
+        visibleSections.map((section) => {
+          const sectionAllSelected =
+            section.albums.length > 0 &&
+            section.albums.every((a) => selectedIds.has(a.id));
+          const isCollapsed = !normalizedQuery && collapsed.has(section.id);
+
+          return (
+            <section
+              key={section.id}
+              className="album-group-section"
+              data-album-group-id={section.id}
+              data-album-drop={isAlbumDropTarget(section.id) || undefined}
+              data-group-dragging={
+                (dragging.drag?.item.kind === "group" &&
+                  dragging.drag.item.id === section.id) ||
+                undefined
+              }
+              data-sort-edge={
+                dragging.drag?.item.kind === "group" &&
+                dragging.drag.target === section.id
+                  ? dragging.drag.after
+                    ? "after"
+                    : "before"
+                  : undefined
+              }
+            >
+              <header className="album-group-header">
+                {section.group && !isFiltered && (
+                  <button
+                    type="button"
+                    className="icon-btn group-drag-handle"
+                    title="拖动调整分组顺序"
+                    aria-label={`拖动“${section.name}”调整分组顺序`}
+                    disabled={busy}
+                    onPointerDown={(e) =>
+                      dragging.start(e, { kind: "group", id: section.id })
+                    }
+                  >
+                    <GripVertical size={17} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="album-group-toggle"
+                  aria-expanded={!isCollapsed}
+                  aria-controls={`album-group-${section.id || "unfiled"}`}
+                  onClick={() =>
+                    setCollapsed((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(section.id)) next.delete(section.id);
+                      else next.add(section.id);
+                      return next;
+                    })
+                  }
+                >
+                  <ChevronDown
+                    size={16}
+                    className={isCollapsed ? "is-collapsed" : ""}
+                  />
+                  <h2>{section.name}</h2>
+                  <small>{section.albums.length} 个相片集</small>
+                </button>
+
+                {selecting ? (
+                  section.albums.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-subtle album-group-select-btn"
+                      onClick={() => toggleSectionSelection(section.albums)}
+                    >
+                      {sectionAllSelected ? "取消本组" : "全选本组"}
+                    </button>
+                  )
+                ) : (
+                  <div className="album-group-actions">
+                    <button
+                      type="button"
+                      className="icon-btn album-group-add-btn"
+                      title="在此分组新建相片集"
+                      aria-label={`在“${section.name}”新建相片集`}
+                      onClick={() =>
+                        onAction({ kind: "create", groupId: section.id })
+                      }
+                    >
+                      <Plus size={16} />
+                    </button>
+                    {section.group && (
+                      <button
+                        ref={(el) => {
+                          if (el) groupMenuBtnRefs.current.set(section.id, el);
+                          else groupMenuBtnRefs.current.delete(section.id);
+                        }}
+                        type="button"
+                        className={`icon-btn album-group-more-btn${openGroupMenuId === section.id ? " is-active" : ""}`}
+                        title="分组操作"
+                        aria-label={`“${section.name}”分组操作`}
+                        aria-haspopup={compact ? "dialog" : "menu"}
+                        aria-expanded={openGroupMenuId === section.id}
+                        onClick={() =>
+                          setOpenGroupMenuId((curr) =>
+                            curr === section.id ? null : section.id,
+                          )
+                        }
+                      >
+                        <MoreHorizontal size={16} />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {isAlbumDropTarget(section.id) && (
+                  <span className="album-group-drop-hint">
+                    <FolderInput size={14} />
+                    <span>松开以移入“{section.name}”</span>
+                  </span>
+                )}
+              </header>
+
+              <CollapsibleRegion
+                open={!isCollapsed}
+                id={`album-group-${section.id || "unfiled"}`}
+              >
+                {section.albums.length ? (
+                  <div className="album-grid">
+                    {section.albums.map((album) => (
+                      <AlbumGridCard
+                        key={album.id}
+                        album={album}
+                        compact={compact}
+                        onSelect={selectAlbum}
+                        dragging={draggedIds.has(album.id)}
+                        onAction={onAction}
+                        onDrag={(e) => {
+                          if (busy) return;
+                          const ids =
+                            selecting && selectedIds.has(album.id)
+                              ? [...selectedIds]
+                              : [album.id];
+                          dragging.start(e, { kind: "albums", ids });
+                        }}
+                        selecting={selecting}
+                        selected={selectedIds.has(album.id)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="album-group-empty">此分组还没有相片集</p>
+                )}
+              </CollapsibleRegion>
+            </section>
+          );
+        })
+      )}
+
+      {!compact &&
+        activeMenuSection?.group &&
+        createPortal(
+          <div
+            ref={groupMenuRef}
+            className="shell-popover-surface album-group-menu"
+            role="menu"
+            aria-label={`“${activeMenuSection.name}”分组操作`}
+            style={groupMenuPos}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const grp = activeMenuSection.group!;
+                setOpenGroupMenuId(null);
+                onAction({ kind: "group-rename", group: grp });
+              }}
+            >
+              <Pencil size={15} />
+              <span>重命名分组</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy || activeMenuGroupIdx <= 0}
+              onClick={() => void moveGroupByOffset(activeMenuSection.id, -1)}
+            >
+              <ArrowUp size={15} />
+              <span>上移分组</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={
+                busy ||
+                activeMenuGroupIdx < 0 ||
+                activeMenuGroupIdx >= shownGroups.length - 1
+              }
+              onClick={() => void moveGroupByOffset(activeMenuSection.id, 1)}
+            >
+              <ArrowDown size={15} />
+              <span>下移分组</span>
+            </button>
+            <hr />
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              onClick={() => {
+                const grp = activeMenuSection.group!;
+                setOpenGroupMenuId(null);
+                onAction({ kind: "group-delete", group: grp });
+              }}
+            >
+              <Trash2 size={15} />
+              <span>删除分组</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+
+      <MotionPresence
+        present={compact && !!activeMenuSection?.group}
+        variant="menu"
+      >
+        {compact && activeMenuSection?.group && (
+          <MobileActionSheet
+            title={activeMenuSection.name}
+            onClose={() => setOpenGroupMenuId(null)}
+          >
+            <div className="mobile-view-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const grp = activeMenuSection.group!;
+                  setOpenGroupMenuId(null);
+                  onAction({ kind: "group-rename", group: grp });
+                }}
+              >
+                <Pencil size={17} />
+                <span>重命名分组</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || activeMenuGroupIdx <= 0}
+                onClick={() => void moveGroupByOffset(activeMenuSection.id, -1)}
+              >
+                <ArrowUp size={17} />
+                <span>上移分组</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={
+                  busy ||
+                  activeMenuGroupIdx < 0 ||
+                  activeMenuGroupIdx >= shownGroups.length - 1
+                }
+                onClick={() => void moveGroupByOffset(activeMenuSection.id, 1)}
+              >
+                <ArrowDown size={17} />
+                <span>下移分组</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const grp = activeMenuSection.group!;
+                  setOpenGroupMenuId(null);
+                  onAction({ kind: "group-delete", group: grp });
+                }}
+              >
+                <Trash2 size={17} />
+                <span>删除分组</span>
+              </button>
+            </div>
+          </MobileActionSheet>
+        )}
+      </MotionPresence>
+
+      <AlbumSelectionDock
+        visible={selecting}
+        compact={compact}
+        selectedCount={selectedIds.size}
+        selectableCount={visibleAlbums.length}
+        busy={busy}
+        onSelectAll={() =>
+          onSelectedIdsChange(
+            new Set(visibleAlbums.slice(0, 1000).map((a) => a.id)),
+          )
+        }
+        onClear={() => onSelectedIdsChange(new Set())}
+        onMoveToGroup={() =>
+          onAction({
+            kind: "move",
+            albums: albums.filter((a) => selectedIds.has(a.id)),
+          })
+        }
+        onClose={() => {
+          onSelectingChange(false);
+          onSelectedIdsChange(new Set());
+        }}
+      />
+    </div>
   );
 }
 
 export function AlbumActionModal({
   state,
   groups,
+  allAlbums = [],
+  compact = false,
   onClose,
   onSaved,
 }: {
   state: AlbumModalState;
   groups: AlbumGroup[];
+  allAlbums?: AlbumItem[];
+  compact?: boolean;
   onClose: () => void;
-  onSaved: (album?: AlbumItem) => void;
+  onSaved: (album?: AlbumItem, meta?: { addedCount?: number }) => void;
 }) {
   const isPresent = useIsPresent();
   const [nameInput, setNameInput] = useState(
-    state.kind === "rename" ? state.album.name
-      : state.kind === "group-rename" ? state.group.name : "",
+    state.kind === "rename"
+      ? state.album.name
+      : state.kind === "group-rename"
+        ? state.group.name
+        : "",
   );
+  const commonCurrentGroupId = useMemo(() => {
+    if (state.kind !== "move" || state.albums.length === 0) return null;
+    const first = state.albums[0]?.groupId || "";
+    return state.albums.every((a) => (a.groupId || "") === first) ? first : null;
+  }, [state]);
+
   const [groupId, setGroupId] = useState(
-    state.kind === "create" ? state.groupId || ""
-      : state.kind === "move" && state.albums.every((a) => a.groupId === state.albums[0]?.groupId)
-        ? state.albums[0]?.groupId || "" : "",
+    state.kind === "create"
+      ? state.groupId || ""
+      : state.kind === "move"
+        ? commonCurrentGroupId || ""
+        : "",
   );
   const [albumsList, setAlbumsList] = useState<AlbumItem[]>([]);
-  const [loadingList, setLoadingList] = useState(state.kind === "add" || state.kind === "remove");
+  const [loadingList, setLoadingList] = useState(
+    state.kind === "add" || state.kind === "remove",
+  );
+  const [choiceQuery, setChoiceQuery] = useState("");
   const [selectedAlbums, setSelectedAlbums] = useState<Set<string>>(new Set());
   const [isCreatingNew, setIsCreatingNew] = useState(
-    state.kind === "create" || state.kind === "rename" || state.kind === "group-create" || state.kind === "group-rename",
+    state.kind === "create" ||
+      state.kind === "rename" ||
+      state.kind === "group-create" ||
+      state.kind === "group-rename",
   );
   const [busy, setBusy] = useState(false);
-  const [pendingAlbumId, setPendingAlbumId] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+
   const isPhotoPicker = state.kind === "pick";
-  const isGroupName = state.kind === "group-create" || state.kind === "group-rename" || state.kind === "move";
+  const isGroupName =
+    state.kind === "group-create" ||
+    state.kind === "group-rename" ||
+    state.kind === "move";
   const isDeleting = state.kind === "delete" || state.kind === "group-delete";
 
+  const groupAlbumCounts = useMemo(() => {
+    const counts: Record<string, number> = { "": 0 };
+    for (const g of groups) counts[g.id] = 0;
+    const validGroupIds = new Set(groups.map((g) => g.id));
+    for (const alb of allAlbums) {
+      const key = validGroupIds.has(alb.groupId) ? alb.groupId : "";
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [allAlbums, groups]);
+
   const modalTitle =
-    state.kind === "group-delete" ? "删除分组"
-    : state.kind === "group-rename" ? "重命名分组"
-    : state.kind === "group-create" || (state.kind === "move" && isCreatingNew) ? "新建分组"
-    : state.kind === "move" ? "移动到分组"
-    : state.kind === "remove" ? "移出相片集"
-    : state.kind === "pick"
-      ? "添加照片"
-      : state.kind === "rename"
-        ? "重命名相片集"
-        : state.kind === "delete"
-          ? "删除相片集"
-          : isCreatingNew
-            ? "新建相片集"
-            : "添加到相片集";
+    state.kind === "group-delete"
+      ? "删除分组"
+      : state.kind === "group-rename"
+        ? "重命名分组"
+        : state.kind === "group-create" || (state.kind === "move" && isCreatingNew)
+          ? "新建分组"
+          : state.kind === "move"
+            ? "移动到分组"
+            : state.kind === "remove"
+              ? "移出相片集"
+              : state.kind === "pick"
+                ? "添加照片"
+                : state.kind === "rename"
+                  ? "重命名相片集"
+                  : state.kind === "delete"
+                    ? "删除相片集"
+                    : isCreatingNew
+                      ? "新建相片集"
+                      : "添加到相片集";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -702,9 +1440,27 @@ export function AlbumActionModal({
     };
   }, [state]);
 
-  async function commitAction(chosenAlbum?: AlbumItem) {
+  const filteredChoiceSections = useMemo(() => {
+    if (state.kind !== "add" && state.kind !== "remove") return [];
+    const q = choiceQuery.trim().toLowerCase();
+    const sections = buildAlbumSections(albumsList, groups, {
+      includeEmptyGroups: false,
+      includeEmptyUngrouped: false,
+    });
+    if (!q) return sections;
+    return sections
+      .map((section) => {
+        const groupMatches = section.name.toLowerCase().includes(q);
+        const matchedAlbums = groupMatches
+          ? section.albums
+          : section.albums.filter((alb) => alb.name.toLowerCase().includes(q));
+        return { ...section, albums: matchedAlbums };
+      })
+      .filter((section) => section.albums.length > 0);
+  }, [albumsList, groups, choiceQuery, state.kind]);
+
+  async function commitAction() {
     if (busy) return;
-    setPendingAlbumId(chosenAlbum?.id || "");
     setBusy(true);
     setErrorMsg("");
     try {
@@ -713,22 +1469,76 @@ export function AlbumActionModal({
           setBusy(false);
           return;
         }
-        await requestJson("albums/assets", { albums: [...selectedAlbums], assets: state.assets }, "DELETE");
+        await requestJson(
+          "albums/assets",
+          { albums: [...selectedAlbums], assets: state.assets },
+          "DELETE",
+        );
         onSaved();
+      } else if (state.kind === "add" && !isCreatingNew) {
+        const targets = [...selectedAlbums];
+        if (!targets.length) {
+          setBusy(false);
+          return;
+        }
+        const results = await Promise.allSettled(
+          targets.map((id) =>
+            requestJson<AlbumItem>(`albums/${id}/assets`, { assets: state.assets }),
+          ),
+        );
+        const failedIds: string[] = [];
+        let lastUpdated: AlbumItem | undefined;
+        let firstError = "";
+        results.forEach((res, idx) => {
+          if (res.status === "fulfilled") {
+            lastUpdated = res.value;
+          } else {
+            failedIds.push(targets[idx]);
+            if (!firstError) {
+              firstError =
+                res.reason instanceof Error ? res.reason.message : String(res.reason);
+            }
+          }
+        });
+        if (failedIds.length > 0) {
+          setSelectedAlbums(new Set(failedIds));
+          setErrorMsg(
+            failedIds.length === targets.length
+              ? firstError || "添加失败，请重试"
+              : `有 ${failedIds.length} 个相片集添加失败（${firstError}），其余已完成`,
+          );
+          setBusy(false);
+          return;
+        }
+        onSaved(lastUpdated, { addedCount: targets.length });
       } else if (state.kind === "group-delete") {
         await requestJson(`album-groups/${state.group.id}`, undefined, "DELETE");
         onSaved();
       } else if (state.kind === "group-rename") {
-        await requestJson(`album-groups/${state.group.id}`, { name: nameInput.trim() }, "PATCH");
+        await requestJson(
+          `album-groups/${state.group.id}`,
+          { name: nameInput.trim() },
+          "PATCH",
+        );
         onSaved();
-      } else if (state.kind === "group-create" || state.kind === "move" && isCreatingNew) {
+      } else if (
+        state.kind === "group-create" ||
+        (state.kind === "move" && isCreatingNew)
+      ) {
         await requestJson("album-groups", {
           name: nameInput.trim(),
           albums: state.kind === "move" ? state.albums.map((a) => a.id) : [],
         });
         onSaved();
       } else if (state.kind === "move") {
-        await requestJson("albums/group", { albums: state.albums.map((a) => a.id), groupId: groupId || null }, "PATCH");
+        await requestJson(
+          "albums/group",
+          {
+            albums: state.albums.map((a) => a.id),
+            groupId: groupId || null,
+          },
+          "PATCH",
+        );
         onSaved();
       } else if (state.kind === "delete") {
         await requestJson(`albums/${state.album.id}`, undefined, "DELETE");
@@ -740,15 +1550,11 @@ export function AlbumActionModal({
           "PATCH",
         );
         onSaved(updated);
-      } else if (chosenAlbum && state.kind === "add") {
-        const updated = await requestJson<AlbumItem>(
-          `albums/${chosenAlbum.id}/assets`,
-          { assets: state.assets },
-        );
-        onSaved(updated);
       } else {
         const initialAssets =
-          state.kind === "create" || state.kind === "add" ? state.assets || [] : [];
+          state.kind === "create" || state.kind === "add"
+            ? state.assets || []
+            : [];
         const created = await requestJson<AlbumItem>("albums", {
           name: nameInput.trim(),
           assets: initialAssets,
@@ -759,7 +1565,6 @@ export function AlbumActionModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setBusy(false);
-      setPendingAlbumId("");
     }
   }
 
@@ -799,13 +1604,23 @@ export function AlbumActionModal({
           />
         ) : (
           <>
-            <div className="modal-body" key={isCreatingNew ? "name" : "albums"}>
+            <div className="modal-body" key={isCreatingNew ? "name" : state.kind}>
               {state.kind === "group-delete" ? (
-                <p className="album-modal-note">删除“{state.group.name}”分组？相片集会移至“未分组”，相片集和照片均保留。</p>
+                <div className="album-danger-note">
+                  <AlertTriangle size={18} />
+                  <div>
+                    <strong>确认删除“{state.group.name}”分组？</strong>
+                    <p>分组内的相片集将自动移至“未分组”，所有相片集与照片均完整保留。</p>
+                  </div>
+                </div>
               ) : state.kind === "delete" ? (
-                <p className="album-modal-note">
-                  删除“{state.album.name}”？照片仍保留在照片库中。
-                </p>
+                <div className="album-danger-note">
+                  <AlertTriangle size={18} />
+                  <div>
+                    <strong>确认删除“{state.album.name}”？</strong>
+                    <p>仅移除该相片集，所有照片与原件仍保留在照片库中。</p>
+                  </div>
+                </div>
               ) : isCreatingNew ? (
                 <form
                   id="album-name-form"
@@ -814,8 +1629,29 @@ export function AlbumActionModal({
                     void commitAction();
                   }}
                 >
+                  {(state.kind === "move" || state.kind === "add") && (
+                    <button
+                      type="button"
+                      className="album-back-link"
+                      disabled={busy}
+                      onClick={() => {
+                        setIsCreatingNew(false);
+                        setErrorMsg("");
+                      }}
+                    >
+                      <ArrowLeft size={14} />
+                      <span>
+                        {state.kind === "move"
+                          ? "返回选择已有分组"
+                          : "返回选择已有相片集"}
+                      </span>
+                    </button>
+                  )}
+
                   <label className="album-name-field">
-                    <span>{isGroupName ? "分组名称" : "相片集名称"}</span>
+                    <span className="filter-field-label">
+                      {isGroupName ? "分组名称" : "相片集名称"}
+                    </span>
                     <input
                       ref={inputRef}
                       aria-label={isGroupName ? "分组名称" : "相片集名称"}
@@ -826,30 +1662,130 @@ export function AlbumActionModal({
                       onChange={(e) => setNameInput(e.target.value)}
                     />
                   </label>
+
                   {!isGroupName && state.kind !== "rename" && groups.length > 0 && (
-                    <AlbumGroupField label="所属分组" groups={groups} value={groupId}
-                      disabled={busy} onChange={setGroupId} />
+                    <AlbumGroupFieldCustom
+                      label="所属分组"
+                      groups={groups}
+                      value={groupId}
+                      disabled={busy}
+                      groupAlbumCounts={groupAlbumCounts}
+                      onChange={setGroupId}
+                    />
                   )}
-                  {state.kind === "move" && <p className="album-modal-note">同时移入已选的 {state.albums.length} 个相片集。</p>}
+
+                  {state.kind === "move" && (
+                    <p className="album-modal-note">
+                      创建后将同时移入已选的 {state.albums.length} 个相片集。
+                    </p>
+                  )}
                   {state.kind === "add" && (
                     <p className="album-modal-note">
-                      同时添加已选的 {state.assets.length} 项。
+                      创建后将同时添加已选的 {state.assets.length} 项。
                     </p>
                   )}
                 </form>
               ) : state.kind === "move" ? (
                 <>
-                  <p className="album-modal-note">{state.albums.length === 1 ? `移动“${state.albums[0].name}”` : `移动已选的 ${state.albums.length} 个相片集`}</p>
-                  <AlbumGroupField label="目标分组" groups={groups} value={groupId}
-                    disabled={busy} onChange={setGroupId} />
+                  <p className="album-modal-note">
+                    {state.albums.length === 1
+                      ? `为“${state.albums[0].name}”选择目标分组`
+                      : `将已选的 ${state.albums.length} 个相片集移动到分组`}
+                  </p>
+                  <div className="album-group-radio-list" role="radiogroup" aria-label="目标分组">
+                    {groups.map((grp) => {
+                      const active = groupId === grp.id;
+                      const isCurrent = commonCurrentGroupId === grp.id;
+                      return (
+                        <button
+                          key={grp.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={busy}
+                          className={`album-group-option ${active ? "is-selected" : ""}`}
+                          onClick={() => setGroupId(grp.id)}
+                        >
+                          <Folder size={17} />
+                          <span className="album-group-option-meta">
+                            <strong>{grp.name}</strong>
+                            <small>{groupAlbumCounts[grp.id] ?? 0} 个相片集</small>
+                          </span>
+                          {isCurrent && (
+                            <span className="album-group-current-pill">当前</span>
+                          )}
+                          <span className="album-choice-radio" aria-hidden="true">
+                            {active && <Check size={13} strokeWidth={2.5} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={groupId === ""}
+                      disabled={busy}
+                      className={`album-group-option ${groupId === "" ? "is-selected" : ""}`}
+                      onClick={() => setGroupId("")}
+                    >
+                      <Inbox size={17} />
+                      <span className="album-group-option-meta">
+                        <strong>未分组</strong>
+                        <small>{groupAlbumCounts[""] ?? 0} 个相片集</small>
+                      </span>
+                      {commonCurrentGroupId === "" && (
+                        <span className="album-group-current-pill">当前</span>
+                      )}
+                      <span className="album-choice-radio" aria-hidden="true">
+                        {groupId === "" && <Check size={13} strokeWidth={2.5} />}
+                      </span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="album-inline-create-group"
+                    disabled={busy}
+                    onClick={() => {
+                      setIsCreatingNew(true);
+                      setErrorMsg("");
+                    }}
+                  >
+                    <Plus size={15} />
+                    <span>新建分组并移入</span>
+                  </button>
                 </>
               ) : (
                 <>
                   <p className="album-modal-note">
                     {state.kind === "remove"
                       ? `选择要移出的相片集（${state.assets.length} 项共同所在）`
-                      : `将 ${state.kind === "add" ? state.assets.length : 0} 项添加到相片集`}
+                      : `选择要将 ${state.kind === "add" ? state.assets.length : 0} 项添加到的相片集（可多选）`}
                   </p>
+
+                  {albumsList.length > 0 && (
+                    <div className="album-choice-search">
+                      <Search size={15} />
+                      <input
+                        type="search"
+                        aria-label="搜索相片集或分组"
+                        placeholder="搜索相片集或分组…"
+                        value={choiceQuery}
+                        disabled={busy}
+                        onChange={(e) => setChoiceQuery(e.target.value)}
+                      />
+                      {choiceQuery && (
+                        <button
+                          type="button"
+                          aria-label="清空搜索"
+                          onClick={() => setChoiceQuery("")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {loadingList ? (
                     <div className="loading-inline">
                       <LoaderCircle className="spin" size={20} />
@@ -857,51 +1793,62 @@ export function AlbumActionModal({
                     </div>
                   ) : (
                     <div className="album-choice-list">
-                      {albumsList.map((alb) => (
-                        <button
-                          type="button"
-                          key={alb.id}
-                          disabled={busy}
-                          data-pending={pendingAlbumId === alb.id}
-                          aria-pressed={state.kind === "remove" ? selectedAlbums.has(alb.id) : undefined}
-                          onClick={() => {
-                            if (state.kind !== "remove") {
-                              void commitAction(alb);
-                              return;
-                            }
-                            setSelectedAlbums((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(alb.id)) next.delete(alb.id);
-                              else if (next.size < 1000) next.add(alb.id);
-                              return next;
-                            });
-                          }}
+                      {filteredChoiceSections.map((section) => (
+                        <div
+                          key={section.id || "__ungrouped"}
+                          className="album-choice-group"
                         >
-                          <AlbumCoverThumb album={alb} />
-                          <span>
-                            <strong>{alb.name}</strong>
-                            <small>{alb.count} 项 · {groups.find((group) => group.id === alb.groupId)?.name || "未分组"}</small>
-                          </span>
-                          {state.kind === "remove" ? (
-                            <span className="album-choice-check" aria-hidden="true">
-                              {selectedAlbums.has(alb.id) && <Check size={15} />}
-                            </span>
-                          ) : pendingAlbumId === alb.id ? (
-                            <LoaderCircle size={18} className="spin" />
-                          ) : (
-                            <Plus size={18} />
+                          {(filteredChoiceSections.length > 1 || groups.length > 0) && (
+                            <div className="album-choice-group-heading">
+                              <FolderOpen size={13} />
+                              <span>{section.name}</span>
+                            </div>
                           )}
-                        </button>
+                          {section.albums.map((alb) => {
+                            const checked = selectedAlbums.has(alb.id);
+                            return (
+                              <button
+                                type="button"
+                                key={alb.id}
+                                disabled={busy}
+                                aria-pressed={checked}
+                                onClick={() => {
+                                  setSelectedAlbums((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(alb.id)) next.delete(alb.id);
+                                    else if (next.size < 1000) next.add(alb.id);
+                                    return next;
+                                  });
+                                }}
+                              >
+                                <AlbumCoverThumb album={alb} />
+                                <span className="album-choice-meta">
+                                  <strong>{alb.name}</strong>
+                                  <small>{formatAlbumCounts(alb)}</small>
+                                </span>
+                                <span className="album-choice-check" aria-hidden="true">
+                                  {checked && <Check size={14} strokeWidth={2.5} />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       ))}
-                      {!albumsList.length && !errorMsg && (
+
+                      {!filteredChoiceSections.length && !errorMsg && (
                         <p className="album-modal-note">
-                          {state.kind === "remove" ? "所选照片没有共同所在的相片集。" : "还没有相片集，新建一个开始整理。"}
+                          {choiceQuery.trim()
+                            ? "没有符合条件的相片集。"
+                            : state.kind === "remove"
+                              ? "所选照片没有共同所在的相片集。"
+                              : "还没有相片集，新建一个开始整理。"}
                         </p>
                       )}
                     </div>
                   )}
                 </>
               )}
+
               {errorMsg && (
                 <div className="inline-alert" role="alert">
                   {errorMsg}
@@ -910,64 +1857,94 @@ export function AlbumActionModal({
             </div>
 
             <footer className="modal-footer">
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={safeDismiss}
-              >
-                取消
-              </button>
-              {state.kind === "remove" ? (
+              {state.kind === "add" && !isCreatingNew ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  disabled={busy || loadingList || !selectedAlbums.size}
-                  onClick={() => void commitAction()}
-                >
-                  {busy ? "正在移出" : `移出${selectedAlbums.size ? ` (${selectedAlbums.size})` : ""}`}
-                </button>
-              ) : isDeleting ? (
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={busy}
-                  onClick={() => void commitAction()}
-                >
-                  {state.kind === "group-delete" ? "删除分组" : "删除相片集"}
-                </button>
-              ) : isCreatingNew ? (
-                <button
-                  type="submit"
-                  form="album-name-form"
-                  className="btn btn-primary"
-                  disabled={busy || !nameInput.trim()}
-                >
-                  {busy
-                    ? "正在保存"
-                    : state.kind === "rename" || state.kind === "group-rename"
-                      ? "保存"
-                      : "创建"}
-                </button>
-              ) : state.kind === "move" ? (
-                <>
-                  <button type="button" className="btn" disabled={busy} onClick={() => { setIsCreatingNew(true); setErrorMsg(""); }}>新建分组</button>
-                  <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void commitAction()}>{busy ? "正在移动" : "移动"}</button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                  className="btn"
                   disabled={busy || loadingList}
                   onClick={() => {
                     setIsCreatingNew(true);
                     setErrorMsg("");
                   }}
                 >
-                  <Plus size={16} />
+                  <Plus size={15} />
                   <span>新建相片集</span>
                 </button>
+              ) : (
+                <span />
               )}
+
+              <div className="modal-footer-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={safeDismiss}
+                >
+                  取消
+                </button>
+
+                {state.kind === "remove" ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || loadingList || !selectedAlbums.size}
+                    onClick={() => void commitAction()}
+                  >
+                    {busy
+                      ? "正在移出"
+                      : `移出${selectedAlbums.size ? ` (${selectedAlbums.size})` : ""}`}
+                  </button>
+                ) : isDeleting ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy}
+                    onClick={() => void commitAction()}
+                  >
+                    {state.kind === "group-delete" ? "删除分组" : "删除相片集"}
+                  </button>
+                ) : isCreatingNew ? (
+                  <button
+                    type="submit"
+                    form="album-name-form"
+                    className="btn btn-primary"
+                    disabled={busy || !nameInput.trim()}
+                  >
+                    {busy
+                      ? "正在保存"
+                      : state.kind === "rename" || state.kind === "group-rename"
+                        ? "保存"
+                        : "创建"}
+                  </button>
+                ) : state.kind === "move" ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={
+                      busy ||
+                      (commonCurrentGroupId !== null &&
+                        groupId === commonCurrentGroupId)
+                    }
+                    onClick={() => void commitAction()}
+                  >
+                    {busy ? "正在移动" : "移动"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || loadingList || !selectedAlbums.size}
+                    onClick={() => void commitAction()}
+                  >
+                    {busy
+                      ? "正在添加"
+                      : selectedAlbums.size
+                        ? `添加到 ${selectedAlbums.size} 个相片集`
+                        : "添加"}
+                  </button>
+                )}
+              </div>
             </footer>
           </>
         )}
@@ -975,6 +1952,13 @@ export function AlbumActionModal({
     </div>
   );
 }
+
+const PICKER_KIND_OPTIONS: { value: "" | "photo" | "live" | "video"; label: string }[] = [
+  { value: "", label: "全部" },
+  { value: "photo", label: "照片" },
+  { value: "live", label: "实况" },
+  { value: "video", label: "视频" },
+];
 
 function AlbumPhotoPickerBody({
   album,
@@ -992,11 +1976,15 @@ function AlbumPhotoPickerBody({
   const [candidates, setCandidates] = useState<CatalogAsset[]>([]);
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [unfiledOnly, setUnfiledOnly] = useState(false);
+  const [kindFilter, setKindFilter] = useState<"" | "photo" | "live" | "video">("");
   const [nextCursor, setNextCursor] = useState("");
   const [chosenIds, setChosenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const reqIdRef = useRef(0);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(searchInput), 250);
@@ -1008,12 +1996,16 @@ function AlbumPhotoPickerBody({
     setLoading(true);
     setErrorMsg("");
     try {
+      const params = new URLSearchParams({
+        excludeAlbum: album.id,
+      });
+      if (debouncedQuery) params.set("q", debouncedQuery);
+      if (cursor) params.set("cursor", cursor);
+      if (unfiledOnly) params.set("albumState", "none");
+      if (kindFilter) params.set("kind", kindFilter);
+
       const page = await requestJson<{ items: CatalogAsset[]; next: string }>(
-        `assets?${new URLSearchParams({
-          q: debouncedQuery,
-          cursor,
-          excludeAlbum: album.id,
-        }).toString()}`,
+        `assets?${params.toString()}`,
       );
       if (reqId !== reqIdRef.current) return;
       setCandidates((prev) =>
@@ -1038,13 +2030,46 @@ function AlbumPhotoPickerBody({
     return () => {
       ++reqIdRef.current;
     };
-  }, [debouncedQuery, album.id]);
+  }, [debouncedQuery, unfiledOnly, kindFilter, album.id]);
+
+  useEffect(() => {
+    const root = scrollBodyRef.current;
+    const sentinel = sentinelRef.current;
+    if (!root || !sentinel || !nextCursor || loading || errorMsg) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void fetchCandidates(nextCursor);
+        }
+      },
+      { root, rootMargin: "240px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [nextCursor, loading, errorMsg]);
 
   function togglePick(id: string) {
     setChosenIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else if (next.size < 1000) next.add(id);
+      return next;
+    });
+  }
+
+  function toggleDay(dayAssets: CatalogAsset[]) {
+    const allSelected =
+      dayAssets.length > 0 && dayAssets.every((a) => chosenIds.has(a.id));
+    setChosenIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const a of dayAssets) next.delete(a.id);
+      } else {
+        for (const a of dayAssets) {
+          if (next.size >= 1000) break;
+          next.add(a.id);
+        }
+      }
       return next;
     });
   }
@@ -1064,20 +2089,61 @@ function AlbumPhotoPickerBody({
     }
   }
 
+  const dayGroups = useMemo(() => groupAssetsByDay(candidates), [candidates]);
+
   return (
     <>
-      <div className="modal-body photo-picker-body">
-        <div className="picker-toolbar">
-          <p>选择照片加入“{album.name}”</p>
-          <div className="search-box">
-            <Search size={16} />
-            <input
-              aria-label="搜索可添加的照片"
-              placeholder="搜索文件名、相机…"
-              value={searchInput}
+      <div className="modal-body photo-picker-body" ref={scrollBodyRef}>
+        <div className="picker-toolbar-stack">
+          <div className="picker-toolbar-top">
+            <p className="album-modal-note">选择照片加入“{album.name}”</p>
+            <div className="search-box picker-search-box">
+              <Search size={15} />
+              <input
+                type="search"
+                aria-label="搜索可添加的照片"
+                placeholder="搜索文件名、相机…"
+                value={searchInput}
+                disabled={busy}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchInput("")}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="picker-filter-row">
+            <button
+              type="button"
+              className={`picker-filter-pill ${unfiledOnly ? "is-active" : ""}`}
+              aria-pressed={unfiledOnly}
               disabled={busy}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
+              onClick={() => setUnfiledOnly((v) => !v)}
+            >
+              仅未归入相片集
+            </button>
+
+            <div className="picker-kind-pills" role="group" aria-label="媒体类型">
+              {PICKER_KIND_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value || "all"}
+                  type="button"
+                  className={`picker-filter-pill ${kindFilter === opt.value ? "is-active" : ""}`}
+                  aria-pressed={kindFilter === opt.value}
+                  disabled={busy}
+                  onClick={() => setKindFilter(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1088,7 +2154,7 @@ function AlbumPhotoPickerBody({
               type="button"
               className="btn"
               disabled={busy}
-              onClick={() => void fetchCandidates()}
+              onClick={() => void fetchCandidates(candidates.length ? nextCursor : "")}
             >
               重试
             </button>
@@ -1097,29 +2163,53 @@ function AlbumPhotoPickerBody({
 
         {!candidates.length && !loading && !errorMsg && (
           <p className="album-modal-note">
-            {debouncedQuery
-              ? "没有符合条件的照片"
+            {debouncedQuery || unfiledOnly || kindFilter
+              ? "没有符合当前筛选条件的可添加照片。"
               : "没有可添加的照片，已有项目不会重复显示。"}
           </p>
         )}
 
-        <div className={`photo-grid picker-grid ${busy ? "is-busy" : ""}`}>
-          {candidates.map((asset) => (
-            <PhotoTile
-              key={asset.id}
-              asset={asset}
-              selected={chosenIds.has(asset.id)}
-              selecting
-              disabled={busy}
-              onClick={() => {
-                if (!busy) togglePick(asset.id);
-              }}
-              onToggleSelect={() => {
-                if (!busy) togglePick(asset.id);
-              }}
-            />
-          ))}
-        </div>
+        {dayGroups.map((day) => {
+          const dayAllSelected =
+            day.assets.length > 0 && day.assets.every((a) => chosenIds.has(a.id));
+          return (
+            <div key={day.key} className="picker-day-section">
+              <div className="picker-day-header">
+                <strong>
+                  {day.label}
+                  <small>{day.assets.length} 项</small>
+                </strong>
+                <button
+                  type="button"
+                  className="picker-day-select"
+                  disabled={busy}
+                  onClick={() => toggleDay(day.assets)}
+                >
+                  {dayAllSelected ? "取消当日" : "全选当日"}
+                </button>
+              </div>
+              <div className={`photo-grid picker-grid ${busy ? "is-busy" : ""}`}>
+                {day.assets.map((asset) => (
+                  <PhotoTile
+                    key={asset.id}
+                    asset={asset}
+                    selected={chosenIds.has(asset.id)}
+                    selecting
+                    disabled={busy}
+                    onClick={() => {
+                      if (!busy) togglePick(asset.id);
+                    }}
+                    onToggleSelect={() => {
+                      if (!busy) togglePick(asset.id);
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+
+        <div ref={sentinelRef} className="picker-sentinel" aria-hidden="true" />
 
         {loading ? (
           <div className="loading-inline">
@@ -1145,7 +2235,7 @@ function AlbumPhotoPickerBody({
           <Check size={15} />
           <span>
             已选 {chosenIds.size} 项
-            {chosenIds.size === 1000 ? "，已达单次上限" : ""}
+            {chosenIds.size === 1000 ? "（已达单次上限）" : ""}
           </span>
           {chosenIds.size > 0 && (
             <button

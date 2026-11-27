@@ -6,6 +6,7 @@ import {
   CheckSquare,
   CloudUpload,
   Columns2,
+  FolderInput,
   FolderPlus,
   History,
   Info,
@@ -47,6 +48,9 @@ export function AppHeader({
   selecting,
   selectedCount,
   hasAssets,
+  hasAlbums,
+  albumSelecting,
+  albumSelectedCount,
   monthsCount,
   monthRailOpen,
   activeChipCount,
@@ -75,9 +79,12 @@ export function AppHeader({
   onGridLayoutChange,
   onGridGroupingChange,
   onToggleSelecting,
+  onToggleAlbumSelecting,
+  onOpenMobileAlbumCreate,
   onOpenGroupCreate,
   onOpenAlbumCreate,
   onOpenAlbumPick,
+  onOpenAlbumMove,
   onOpenAlbumRename,
   onOpenAlbumDelete,
   onOpenSplitHistory,
@@ -97,6 +104,9 @@ export function AppHeader({
   selecting: boolean;
   selectedCount: number;
   hasAssets: boolean;
+  hasAlbums: boolean;
+  albumSelecting: boolean;
+  albumSelectedCount: number;
   monthsCount: number;
   monthRailOpen: boolean;
   activeChipCount: number;
@@ -125,9 +135,12 @@ export function AppHeader({
   onGridLayoutChange: (next: GridAspectMode) => void;
   onGridGroupingChange: (next: GridGroupingMode) => void;
   onToggleSelecting: () => void;
+  onToggleAlbumSelecting: () => void;
+  onOpenMobileAlbumCreate: () => void;
   onOpenGroupCreate: () => void;
   onOpenAlbumCreate: () => void;
   onOpenAlbumPick: () => void;
+  onOpenAlbumMove: () => void;
   onOpenAlbumRename: () => void;
   onOpenAlbumDelete: () => void;
   onOpenSplitHistory: () => void;
@@ -331,6 +344,10 @@ export function AppHeader({
           <div className="header-title-block">
             <h1>已选 {selectedCount} 项</h1>
           </div>
+        ) : compact && isAlbumOverview && albumSelecting ? (
+          <div className="header-title-block">
+            <h1>已选 {albumSelectedCount} 个相片集</h1>
+          </div>
         ) : isAlbumDetail ? (
           <div className="album-breadcrumb" key={`album:${activeAlbumDetail?.id || "detail"}`}>
             {!compact && (
@@ -414,6 +431,27 @@ export function AppHeader({
                   <ActionButton onClick={onToggleSelecting}>选择</ActionButton>
                 )}
               </>
+            ) : isAlbumOverview ? (
+              albumSelecting ? (
+                <ActionButton variant="primary" onClick={onToggleAlbumSelecting}>
+                  完成
+                </ActionButton>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="新建相片集或分组"
+                    title="新建"
+                    onClick={onOpenMobileAlbumCreate}
+                  >
+                    <Plus size={18} />
+                  </button>
+                  {hasAlbums && (
+                    <ActionButton onClick={onToggleAlbumSelecting}>整理</ActionButton>
+                  )}
+                </>
+              )
             ) : isAlbumDetail ? (
               <>
                 {hasAssets && (
@@ -572,8 +610,16 @@ export function AppHeader({
           </>
         )}
 
-        {isAlbumOverview && (
+        {!compact && isAlbumOverview && (
           <>
+            {hasAlbums && (
+              <ActionButton
+                variant={albumSelecting ? "primary" : "default"}
+                onClick={onToggleAlbumSelecting}
+              >
+                {albumSelecting ? `退出整理 (${albumSelectedCount})` : "批量整理"}
+              </ActionButton>
+            )}
             <ActionButton onClick={onOpenGroupCreate}>
               <FolderPlus size={16} />
               <span>新建分组</span>
@@ -698,6 +744,17 @@ export function AppHeader({
               )}
               {isAlbumDetail && activeAlbumDetail && (
                 <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      onOpenAlbumMove();
+                    }}
+                  >
+                    <FolderInput size={15} />
+                    <span>移动到分组</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
