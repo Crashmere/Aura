@@ -35,7 +35,7 @@ import {
   schedulePreviewWarmup,
 } from "../core/workspace";
 import { AspectRatioGlyph, LiveRingsIcon, TimelineCrosshairIcon } from "./Icons";
-import { AssetAlbumBadges } from "./AssetAlbumBadges";
+import { AssetAlbumBadges, CurrentAlbumContext } from "./AssetAlbumBadges";
 import { useCompactShell, whenPageScrollUnlocked } from "../core/photo-view";
 import { MotionPresence } from "../core/motion";
 
@@ -499,6 +499,7 @@ export function GridDensityControls({
 }) {
   const step = clampZoomStep(zoom);
   const toggleLabel = layout === "square" ? "原始比例网格" : "正方形照片网格";
+  const [sliderActive, setSliderActive] = useState(false);
 
   return (
     <div className="gallery-zoom" role="group" aria-label="照片网格显示">
@@ -523,19 +524,33 @@ export function GridDensityControls({
       >
         <ImageIcon size={14} aria-hidden="true" />
       </button>
-      <input
-        type="range"
-        aria-label="缩略图大小"
-        aria-valuetext={`${step === DEFAULT_ZOOM_STEP ? "默认，" : ""}桌面 ${desktopColumnSteps[step]} 列，手机 ${mobileColumnSteps[step]} 列`}
-        title="缩略图大小（左小右大，双击恢复默认）"
-        min={0}
-        max={maxZoom}
-        step={1}
-        value={step}
-        disabled={disabled}
-        onChange={(e) => onZoomChange(e.currentTarget.valueAsNumber)}
-        onDoubleClick={() => onZoomChange(DEFAULT_ZOOM_STEP)}
-      />
+      <div
+        className="gallery-zoom-slider-wrap"
+        onPointerEnter={() => setSliderActive(true)}
+        onPointerLeave={() => setSliderActive(false)}
+      >
+        <input
+          type="range"
+          aria-label="缩略图大小"
+          aria-valuetext={`${step === DEFAULT_ZOOM_STEP ? "默认，" : ""}桌面 ${desktopColumnSteps[step]} 列，手机 ${mobileColumnSteps[step]} 列`}
+          title="缩略图大小（左小右大，双击恢复默认）"
+          min={0}
+          max={maxZoom}
+          step={1}
+          value={step}
+          disabled={disabled}
+          onPointerDown={() => setSliderActive(true)}
+          onPointerUp={() => setSliderActive(false)}
+          onBlur={() => setSliderActive(false)}
+          onChange={(e) => onZoomChange(e.currentTarget.valueAsNumber)}
+          onDoubleClick={() => onZoomChange(DEFAULT_ZOOM_STEP)}
+        />
+        {sliderActive && !disabled && (
+          <span className="gallery-zoom-badge" aria-hidden="true">
+            {desktopColumnSteps[step]} 列
+          </span>
+        )}
+      </div>
       <button
         type="button"
         aria-label="放大缩略图"
@@ -652,10 +667,20 @@ export function PhotoTile({
     "--photo-crop-scale": Math.max(aspect, 1 / aspect),
   } as CSSProperties;
 
+  const currentAlbum = React.useContext(CurrentAlbumContext);
   const dhashCount = asset.similarCounts?.dhash || 0;
   const dinoCount = asset.similarCounts?.dino || 0;
   const showSimilar = !!onOpenSimilar && !asset.trashedAt && !asset.deletionPending &&
     (dhashCount > 0 || dinoCount > 0);
+  const hasTopBadges =
+    asset.kind === "live" ||
+    (asset.kind === "video" && !asset.duration && !showSimilar) ||
+    showSimilar;
+  const hasAlbumBadges = !!asset.albums?.some((a) => a.id !== currentAlbum);
+  const hasVersionsBadge =
+    (asset.imageVersions > 1 || asset.grouping === "manual") && !asset.deletionPending;
+  const hasBottomBadges =
+    hasAlbumBadges || (asset.kind === "video" && !!asset.duration) || hasVersionsBadge;
   const similarLabel = asset.kind === "video" ?
     `相似视频，算法判定 ${dhashCount} 条，智能推荐 ${dinoCount} 条` :
     `相似照片${dhashCount ? `，算法判定 ${dhashCount} 张` : ""}${dinoCount ? `，智能推荐 ${dinoCount} 张` : ""}`;
@@ -678,7 +703,7 @@ export function PhotoTile({
     <div
       data-asset-id={asset.id}
       style={customVars}
-      className={`photo ${originalAspect ? "original-aspect" : ""} ${selected ? "selected" : ""} ${selecting ? "selecting" : ""}`}
+      className={`photo ${originalAspect ? "original-aspect" : ""} ${selected ? "selected" : ""} ${selecting ? "selecting" : ""} ${hasTopBadges ? "has-top-badges" : ""} ${hasBottomBadges ? "has-bottom-badges" : ""}`}
     >
       {highlighted && <span className="photo-jump-highlight" aria-hidden="true" />}
       <button
@@ -956,6 +981,7 @@ interface TimelineCanvasProps {
   onOpenAlbum?: (asset: CatalogAsset, albumId: string, viewportTop: number) => void;
   jump?: TimelineJump | null;
   onJumpComplete: (id: number) => void;
+  onVisibleDateChange?: (date: string) => void;
   compact?: boolean;
 }
 
@@ -993,12 +1019,12 @@ const TimelineRow = React.memo(function TimelineRow({
 
     heading = <div className="day-heading" data-date={group.date}>
       <div className="day-title">
+        <h2>{title}{knownDate && grouping !== "year" && <span>{group.date.slice(0, 4)}</span>}</h2>
         {onLocateDate && <button type="button" className="day-locate" disabled={busy}
           aria-label={locateLabel} title={locateLabel}
           onClick={() => onLocateDate(group.items[0], dateViewportTop(group.date))}>
           <TimelineCrosshairIcon />
         </button>}
-        <h2>{title}{knownDate && grouping !== "year" && <span>{group.date.slice(0, 4)}</span>}</h2>
       </div>
       {compact && !selecting ? <span className="day-count">{group.items.length} 项</span> : <button
         type="button" className="day-select" disabled={busy || selectableItems.length === 0}
@@ -1039,9 +1065,10 @@ const TimelineRow = React.memo(function TimelineRow({
 export function VirtualizedTimelineCanvas({
   groups, grouping, columns, mobileColumns, selectedIds, selecting, busy,
   onToggleGroup, onToggleAsset, onOpenAsset, onOpenSimilar, onLocateDate,
-  onOpenAlbum, jump, onJumpComplete, compact = false,
+  onOpenAlbum, jump, onJumpComplete, onVisibleDateChange, compact = false,
 }: TimelineCanvasProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const lastVisibleDateRef = useRef("");
   const [viewport, setViewport] = useState({
     width: 960,
     measured: false,
@@ -1138,6 +1165,10 @@ export function VirtualizedTimelineCanvas({
         const top = rect.top + row.top;
         if (top < minimumTop || !row.assets?.length) continue;
         scrollAnchor.current = { id: row.assets[0].id, offsetTop: top };
+        if (onVisibleDateChange && lastVisibleDateRef.current !== row.group.date) {
+          lastVisibleDateRef.current = row.group.date;
+          onVisibleDateChange(row.group.date);
+        }
         break;
       }
 

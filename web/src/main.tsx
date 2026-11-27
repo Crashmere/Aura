@@ -54,10 +54,10 @@ import type {
 } from "./core/types";
 import {
   buildActiveFilterChips,
+  computeMatchedCountText,
   createEmptyFilters,
   type FilterParameterKey,
   readRouteFromWindow,
-  resolveMonthBounds,
   serializeFilterParams,
   syncRouteToWindow,
   WORKSPACE_MODULES,
@@ -81,6 +81,10 @@ import {
   type ComparisonSession,
   type SimilarQueryState,
 } from "./components/similar/types";
+import { MobileViewSettingsSheet } from "./components/gallery/MobileViewSettingsSheet";
+import { MonthScrubberBar } from "./components/gallery/MonthScrubberBar";
+import { SelectionActionDock } from "./components/gallery/SelectionActionDock";
+import { TimelineDatePill } from "./components/gallery/TimelineDatePill";
 import { AppHeader } from "./components/shell/AppHeader";
 import { AppSidebar } from "./components/shell/AppSidebar";
 import { DropImportOverlay } from "./components/shell/DropImportOverlay";
@@ -96,7 +100,6 @@ import {
   type TimelineAssetGroup,
   timelineGroupKey,
   type TimelineJump,
-  DEFAULT_ZOOM_STEP,
   GridDensityControls,
   useGridDisplayPreferences,
   VirtualizedTimelineCanvas,
@@ -159,6 +162,9 @@ function AuraApplication() {
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
   const [albumActionsSheetOpen, setAlbumActionsSheetOpen] = useState(false);
+  const [mobileDateSheetOpen, setMobileDateSheetOpen] = useState(false);
+  const [monthPreferredYear, setMonthPreferredYear] = useState("");
+  const [visibleTimelineDate, setVisibleTimelineDate] = useState("");
   const [similarSelecting, setSimilarSelecting] = useState(false);
   const [similarSelectedCount, setSimilarSelectedCount] = useState(0);
   const [similarHasPairs, setSimilarHasPairs] = useState(false);
@@ -172,7 +178,6 @@ function AuraApplication() {
   const filterBtnRef = useRef<HTMLButtonElement>(null);
   const prevScopeRef = useRef(`${route.view}:${route.album}`);
   const skipScrollResetRef = useRef(false);
-  const monthIndicator = useSlidingIndicator(`${route.from}:${route.to}`);
 
   function toggleMonthRail() {
     monthRailAnchorRef.current = window.scrollY > 0 && contentRef.current
@@ -244,6 +249,8 @@ function AuraApplication() {
     setViewSettingsOpen(false);
     setBatchMenuOpen(false);
     setAlbumActionsSheetOpen(false);
+    setMobileDateSheetOpen(false);
+    setVisibleTimelineDate("");
     setSimilarSelecting(false);
   }, [route.view, route.album, selecting, compact]);
 
@@ -1482,7 +1489,7 @@ function AuraApplication() {
             hasAssets={assets.length > 0}
             monthsCount={months.length}
             monthRailOpen={monthRailOpen}
-            activeChipCount={activeChips.length}
+            activeChipCount={activeChips.length + (route.from || route.to ? 1 : 0)}
             hasDateFilter={!!route.from || !!route.to}
             searchDraft={searchDraft}
             gridZoom={gridPrefs.zoom}
@@ -1539,6 +1546,11 @@ function AuraApplication() {
               to={route.to}
               chips={activeChips}
               isAlbumOverview={isAlbumOverview}
+              matchedSummary={
+                hasAnyFilter && isGalleryView && !loadingPage
+                  ? computeMatchedCountText(months, route.from, route.to, assets.length, !!nextCursor)
+                  : null
+              }
               onClearSearch={() => {
                 setSearchDraft("");
                 updateRoute((prev) => ({ ...prev, query: "" }));
@@ -1564,47 +1576,21 @@ function AuraApplication() {
             />
           </CollapsibleRegion>
 
-          {/* Collapsible Month Timeline Strip */}
+          {/* Collapsible Two-Tier Month Timeline Strip */}
           <CollapsibleRegion
             ref={monthRailRef}
             className="month-scrubber-region"
             open={!compact && monthRailOpen && months.length > 0 && isGalleryView}
           >
-            <div
-              className="month-scrubber-bar motion-tabs"
-              ref={monthIndicator.ref}
-              style={monthIndicator.style}
-              aria-label="按拍摄月份筛选"
-            >
-              <button
-                type="button"
-                className={!route.from && !route.to ? "is-active" : ""}
-                onClick={() => updateRoute((prev) => ({ ...prev, from: "", to: "" }))}
-              >
-                <span>全部时间</span>
-              </button>
-              {months.map((m) => {
-                const bounds = resolveMonthBounds(m.month);
-                const isSelected = route.from === bounds.from && route.to === bounds.to;
-                return (
-                  <button
-                    type="button"
-                    key={m.month}
-                    className={isSelected ? "is-active" : ""}
-                    onClick={() =>
-                      updateRoute((prev) =>
-                        isSelected
-                          ? { ...prev, from: "", to: "" }
-                          : { ...prev, from: bounds.from, to: bounds.to },
-                      )
-                    }
-                  >
-                    <strong>{m.month}</strong>
-                    <small>{m.count}</small>
-                  </button>
-                );
-              })}
-            </div>
+            <MonthScrubberBar
+              months={months}
+              from={route.from}
+              to={route.to}
+              preferredYear={monthPreferredYear}
+              onSelectRange={(nextFrom, nextTo) =>
+                updateRoute((prev) => ({ ...prev, from: nextFrom, to: nextTo }))
+              }
+            />
           </CollapsibleRegion>
         </div>
 
@@ -1732,6 +1718,7 @@ function AuraApplication() {
                       : undefined}
                     jump={galleryJump}
                     onJumpComplete={(id) => setGalleryJump((current) => current?.id === id ? null : current)}
+                    onVisibleDateChange={setVisibleTimelineDate}
                     onOpenAsset={(item) =>
                       updateRoute((prev) => ({ ...prev, asset: item.id }), "push")
                     }
@@ -1791,122 +1778,99 @@ function AuraApplication() {
           )}
         </main>
 
+        {/* Deep-Scroll Floating Date Pill */}
+        {isGalleryView && (
+          <TimelineDatePill
+            dateKey={visibleTimelineDate}
+            hidden={selecting || !!openAssetObj || !!compareSession || !!filterSheetOpen}
+            onOpenDatePicker={(year) => {
+              if (year) setMonthPreferredYear(year);
+              if (compact) {
+                setMobileDateSheetOpen(true);
+              } else {
+                setMonthRailOpen(true);
+              }
+            }}
+            onScrollTop={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          />
+        )}
+
         {/* Floating Batch Selection Action Dock */}
-        <MotionPresence present={selecting && isGalleryView} variant="dock">
-          {selecting && isGalleryView && (
-            <div className="selection-action-dock" role="region" aria-label="批量操作栏">
-              <div className="dock-summary">
-                <strong>
-                  已选择{" "}
-                  <span className="motion-count" key={selectedIds.size}>
-                    {selectedIds.size}
-                  </span>{" "}
-                  项
-                </strong>
-                <button type="button" onClick={selectAllLoaded}>
-                  全选已加载 ({assets.filter((a) => !a.deletionPending).length})
-                </button>
-                {selectedIds.size > 0 && (
-                  <button type="button" onClick={() => setSelectedIds(new Set())}>
-                    清空
-                  </button>
-                )}
-              </div>
-
-              <div className="dock-buttons">
-                <div className="dock-secondary-actions">{extraBatchActions}</div>
-
-                {route.view === "trash" ? (
-                  <>
-                    <ActionButton
-                      variant="primary"
-                      disabled={batchBusy || !selectedIds.size}
-                      onClick={() => void batchSetTrash(false)}
-                    >
-                      <RotateCcw size={15} />
-                      <span>恢复所选</span>
-                    </ActionButton>
-                    <ActionButton
-                      variant="danger"
-                      disabled={batchBusy || !selectedIds.size}
-                      onClick={() => {
-                        const targets = assets.filter((a) => selectedIds.has(a.id));
-                        if (targets.length) setPurgeTargets(targets);
-                      }}
-                    >
-                      <Trash2 size={15} />
-                      <span>永久删除</span>
-                    </ActionButton>
-                  </>
-                ) : (
-                  <>
-                    <ActionButton
-                      disabled={batchBusy || !selectedIds.size}
-                      onClick={() => setAlbumModal({ kind: "add", assets: [...selectedIds] })}
-                    >
-                      <FolderPlus size={15} />
-                      <span>加入相片集</span>
-                    </ActionButton>
-                    <ActionButton
-                      variant="danger"
-                      disabled={batchBusy || !selectedIds.size}
-                      onClick={() => void batchSetTrash(true)}
-                    >
-                      <Trash2 size={15} />
-                      <span>移入最近删除</span>
-                    </ActionButton>
-                  </>
-                )}
-
-                {compact && <ActionButton disabled={batchBusy} onClick={() => setBatchMenuOpen(true)}>
-                  <MoreHorizontal size={18} /><span>更多</span>
-                </ActionButton>}
-                <ActionButton className="dock-cancel"
-                  onClick={() => {
-                    setSelecting(false);
-                    setSelectedIds(new Set());
-                  }}
-                >
-                  取消
-                </ActionButton>
-              </div>
-            </div>
-          )}
-        </MotionPresence>
+        <SelectionActionDock
+          visible={selecting && isGalleryView}
+          compact={compact}
+          isTrash={route.view === "trash"}
+          isAlbumDetail={isAlbumDetail}
+          selectedCount={selectedIds.size}
+          selectableLoadedCount={assets.filter((a) => !a.deletionPending).length}
+          busy={batchBusy}
+          onSelectAllLoaded={selectAllLoaded}
+          onClearSelection={() => setSelectedIds(new Set())}
+          onCompareSelected={() => {
+            const [idA, idB] = [...selectedIds];
+            const left = assets.find((asset) => asset.id === idA);
+            const right = assets.find((asset) => asset.id === idB);
+            if (left && right) {
+              setCompareSession({
+                queue: [{ left, right }],
+                index: 0,
+                allowDismiss: false,
+                allowTrash: route.view !== "trash",
+                allowMerge: true,
+              });
+            }
+          }}
+          onMergeSelected={batchMergeSelected}
+          onAddToAlbum={() => setAlbumModal({ kind: "add", assets: [...selectedIds] })}
+          onRemoveFromAlbum={() => setAlbumModal({ kind: "remove", assets: [...selectedIds] })}
+          onSetAlbumCover={() => void setSelectedAlbumCover()}
+          onTrashSelected={() => void batchSetTrash(true)}
+          onRestoreSelected={() => void batchSetTrash(false)}
+          onPurgeSelected={() => {
+            const targets = assets.filter((a) => selectedIds.has(a.id));
+            if (targets.length) setPurgeTargets(targets);
+          }}
+          onOpenMobileMore={() => setBatchMenuOpen(true)}
+          onClose={() => {
+            setSelecting(false);
+            setSelectedIds(new Set());
+          }}
+        />
       </div>
 
       <MotionPresence present={compact && viewSettingsOpen} variant="menu">
-        {compact && viewSettingsOpen && <MobileActionSheet title="照片视图" onClose={() => setViewSettingsOpen(false)}>
-          <div className="mobile-grid-settings">
-            <div className="mobile-column-presets" aria-label="照片列数">
-              {[2, 3, 4].map((columns) => <button type="button" key={columns}
-                aria-pressed={gridPrefs.mobileColumns === columns}
-                onClick={() => gridPrefs.setMobileColumns(columns)}>{columns} 列</button>)}
-            </div>
-            <GridDensityControls zoom={gridPrefs.zoom} maxZoom={gridPrefs.maxZoom}
-              desktopColumnSteps={gridPrefs.desktopColumnSteps} mobileColumnSteps={gridPrefs.mobileColumnSteps}
-              onZoomChange={gridPrefs.setZoom} layout={gridPrefs.layout} onLayoutChange={gridPrefs.setLayout}
-              grouping={gridPrefs.grouping} onGroupingChange={gridPrefs.setGrouping} />
-            <span className="mobile-grid-value">{gridPrefs.layout === "square" ? "正方形" : "原始比例"} · {gridPrefs.mobileColumns} 列</span>
-            <button type="button" className="btn" onClick={() => gridPrefs.setZoom(DEFAULT_ZOOM_STEP)}>恢复默认大小</button>
-          </div>
-          <div className="mobile-view-actions" onClick={() => setViewSettingsOpen(false)}>
-            {(route.view === "automatic" || route.view === "merged") && <ActionButton onClick={() => setHistoryKind("split")}>
-              <History size={17} /><span>分离记录</span>
-            </ActionButton>}
-            {route.view === "albums" && route.album && activeAlbumDetail && <>
-              <ActionButton onClick={() => setAlbumModal({ kind: "pick", album: activeAlbumDetail })}>
-                <Plus size={17} /><span>添加照片</span>
-              </ActionButton>
-              <ActionButton onClick={() => setAlbumModal({ kind: "rename", album: activeAlbumDetail })}>
-                <Pencil size={17} /><span>重命名相片集</span>
-              </ActionButton>
-              <ActionButton variant="danger" onClick={() => setAlbumModal({ kind: "delete", album: activeAlbumDetail })}>
-                <Trash2 size={17} /><span>删除相片集</span>
-              </ActionButton>
-            </>}
-          </div>
-        </MobileActionSheet>}
+        {compact && viewSettingsOpen && (
+          <MobileViewSettingsSheet
+            zoom={gridPrefs.zoom}
+            maxZoom={gridPrefs.maxZoom}
+            mobileColumns={gridPrefs.mobileColumns}
+            layout={gridPrefs.layout}
+            grouping={gridPrefs.grouping}
+            onZoomChange={gridPrefs.setZoom}
+            onSelectColumns={gridPrefs.setMobileColumns}
+            onLayoutChange={gridPrefs.setLayout}
+            onGroupingChange={gridPrefs.setGrouping}
+            onClose={() => setViewSettingsOpen(false)}
+          />
+        )}
+      </MotionPresence>
+
+      <MotionPresence present={compact && mobileDateSheetOpen && months.length > 0} variant="menu">
+        {compact && mobileDateSheetOpen && months.length > 0 && (
+          <MobileActionSheet title="按拍摄年月筛选" onClose={() => setMobileDateSheetOpen(false)}>
+            <MonthScrubberBar
+              months={months}
+              from={route.from}
+              to={route.to}
+              preferredYear={monthPreferredYear}
+              variant="sheet"
+              onSelectRange={(nextFrom, nextTo) => {
+                updateRoute((prev) => ({ ...prev, from: nextFrom, to: nextTo }));
+                setMobileDateSheetOpen(false);
+              }}
+            />
+          </MobileActionSheet>
+        )}
       </MotionPresence>
 
       <MotionPresence present={compact && batchMenuOpen && selecting} variant="menu">
@@ -1946,6 +1910,8 @@ function AuraApplication() {
           <FilterSheet
             value={{ ...route.filters, from: route.from, to: route.to }}
             anchorRef={filterBtnRef}
+            view={route.view}
+            isAlbumDetail={isAlbumDetail}
             months={months}
             onClose={() => setFilterSheetOpen(false)}
             onApply={(draft) => {

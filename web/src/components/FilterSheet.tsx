@@ -1,17 +1,29 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Camera, Check, FileImage, Scan, Search, SlidersHorizontal, X } from "lucide-react";
+import {
+  CalendarDays,
+  Camera,
+  Check,
+  ChevronDown,
+  FileImage,
+  Layers3,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { formatIsoDayLocal, requestJson } from "../core/client";
-import { useIsPresent } from "../core/motion";
+import { CollapsibleRegion, useIsPresent } from "../core/motion";
 import { useCompactShell, usePageScrollLock } from "../core/photo-view";
+import type { WorkspaceViewId } from "../core/types";
 import {
   type ActiveFilterChip,
   createEmptyFilters,
   FILTER_ENUM_OPTIONS,
-  resolveMonthBounds,
+  formatDateRangeLabel,
   type FilterParameterKey,
   type LibraryFilterDraft,
 } from "../core/workspace";
+import { MonthScrubberBar } from "./gallery/MonthScrubberBar";
 
 export function ActiveFiltersBar({
   query,
@@ -19,6 +31,7 @@ export function ActiveFiltersBar({
   to,
   chips,
   isAlbumOverview,
+  matchedSummary,
   onClearSearch,
   onClearDates,
   onClearChip,
@@ -29,6 +42,7 @@ export function ActiveFiltersBar({
   to: string;
   chips: ActiveFilterChip[];
   isAlbumOverview: boolean;
+  matchedSummary?: string | null;
   onClearSearch: () => void;
   onClearDates: () => void;
   onClearChip: (keys: FilterParameterKey[]) => void;
@@ -36,37 +50,42 @@ export function ActiveFiltersBar({
 }) {
   return (
     <div className="active-filters-strip" aria-label="当前筛选条件">
-      {query && (
-        <button type="button" onClick={onClearSearch} aria-label="清除搜索条件">
-          <Search size={13} />
-          <span>{query}</span>
-          <X size={13} />
-        </button>
-      )}
-      {(from || to) && !isAlbumOverview && (
-        <button type="button" onClick={onClearDates} aria-label="清除日期条件">
-          <CalendarDays size={13} />
-          <span>
-            {from || "不限"} — {to || "不限"}
-          </span>
-          <X size={13} />
-        </button>
-      )}
-      {!isAlbumOverview &&
-        chips.map((chip) => (
-          <button
-            type="button"
-            key={chip.keys.join("-")}
-            aria-label={`清除${chip.text}`}
-            onClick={() => onClearChip(chip.keys)}
-          >
-            <span>{chip.text}</span>
+      <div className="active-filters-chips">
+        {query && (
+          <button type="button" onClick={onClearSearch} aria-label="清除搜索条件">
+            <Search size={13} />
+            <span>{query}</span>
             <X size={13} />
           </button>
-        ))}
-      <button type="button" className="clear-filters-btn" onClick={onClearAll}>
-        清除筛选
-      </button>
+        )}
+        {(from || to) && !isAlbumOverview && (
+          <button type="button" onClick={onClearDates} aria-label="清除日期条件">
+            <CalendarDays size={13} />
+            <span>{formatDateRangeLabel(from, to)}</span>
+            <X size={13} />
+          </button>
+        )}
+        {!isAlbumOverview &&
+          chips.map((chip) => (
+            <button
+              type="button"
+              key={chip.keys.join("-")}
+              aria-label={`清除${chip.text}`}
+              onClick={() => onClearChip(chip.keys)}
+            >
+              <span>{chip.text}</span>
+              <X size={13} />
+            </button>
+          ))}
+        <button type="button" className="clear-filters-btn" onClick={onClearAll}>
+          清除筛选
+        </button>
+      </div>
+      {matchedSummary && (
+        <span className="active-filters-summary" aria-live="polite">
+          {matchedSummary}
+        </span>
+      )}
     </div>
   );
 }
@@ -86,50 +105,173 @@ function FilterChoiceField({
   disabled?: boolean;
   className?: string;
 }) {
-  if (options.length <= 6) {
-    return (
-      <fieldset className={`filter-field filter-choice-field ${className}`} disabled={disabled}>
-        <legend>{label}</legend>
-        <div className="filter-presets filter-choice-options">
-          {options.map(([id, text]) => (
+  return (
+    <fieldset className={`filter-field filter-choice-field ${className}`} disabled={disabled}>
+      <legend>{label}</legend>
+      <div className="filter-presets filter-choice-options">
+        {options.map(([id, text]) => {
+          const isSelected = value === id;
+          const stateClass = isSelected
+            ? id === ""
+              ? "is-default-active"
+              : "is-filter-active"
+            : "";
+          return (
             <button
               key={id}
               type="button"
-              aria-pressed={value === id}
+              className={stateClass}
+              aria-pressed={isSelected}
               onClick={() => onChange(id)}
             >
               {text}
             </button>
-          ))}
-        </div>
-      </fieldset>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Keyword-searchable dropdown replacing native <select> for equipment lists. */
+function SearchableSelectField({
+  label,
+  value,
+  options,
+  loading,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly (readonly [string, string])[];
+  loading: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selectedLabel =
+    options.find(([id]) => id === value)?.[1] ||
+    (value.startsWith("value:") ? value.slice(6) : `全部${label}`);
+  const isFiltered = value !== "";
+
+  useEffect(() => {
+    if (!open) {
+      setKeyword("");
+      return;
+    }
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    const onPointerDown = (ev: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && !ev.isComposing) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const filteredOptions = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      ([id, text]) => id === "" || text.toLowerCase().includes(q),
     );
-  }
+  }, [options, keyword]);
 
   return (
-    <label className={`filter-field ${className}`}>
-      <span>{label}</span>
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
+    <div className="filter-field filter-searchable-select" ref={rootRef}>
+      <span className="filter-field-label">{label}</span>
+      <button
+        type="button"
+        className={`filter-select-trigger ${isFiltered ? "is-filter-active" : ""}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={loading}
+        onClick={() => setOpen((v) => !v)}
       >
-        {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
-      </select>
-    </label>
+        <span>{selectedLabel}</span>
+        <ChevronDown size={14} className={open ? "is-open" : undefined} />
+      </button>
+
+      {open && (
+        <div className="filter-select-menu" role="listbox" aria-label={label}>
+          <div className="filter-select-search">
+            <Search size={13} />
+            <input
+              ref={inputRef}
+              type="search"
+              placeholder={`搜索${label}…`}
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+            {keyword && (
+              <button
+                type="button"
+                aria-label="清空关键词"
+                onClick={() => setKeyword("")}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          <div className="filter-select-options">
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map(([id, text]) => {
+                const selected = id === value;
+                return (
+                  <button
+                    type="button"
+                    key={id || "__all__"}
+                    role="option"
+                    aria-selected={selected}
+                    className={selected ? "is-selected" : undefined}
+                    onClick={() => {
+                      onChange(id);
+                      setOpen(false);
+                    }}
+                  >
+                    <span>{text}</span>
+                    {selected && <Check size={13} />}
+                  </button>
+                );
+              })
+            ) : (
+              <div className="filter-select-empty">无匹配{label}</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
 export function FilterSheet({
   value,
   anchorRef,
+  view,
+  isAlbumDetail,
   onApply,
   onClose,
   months = [],
 }: {
   value: LibraryFilterDraft;
   anchorRef: RefObject<HTMLButtonElement | null>;
+  view: WorkspaceViewId;
+  isAlbumDetail: boolean;
   onApply: (draft: LibraryFilterDraft) => void;
   onClose: () => void;
   months?: { month: string; count: number }[];
@@ -149,6 +291,27 @@ export function FilterSheet({
   const [equipError, setEquipError] = useState("");
   const [equipLoading, setEquipLoading] = useState(true);
   const [retrySeq, setRetrySeq] = useState(0);
+
+  const countVersionsSection = (d: LibraryFilterDraft) =>
+    [
+      d.versions,
+      d.grouping,
+      d.dhashState,
+      d.dinoState,
+      d.minDHashCount || d.maxDHashCount ? "1" : "",
+      d.minDINOCount || d.maxDINOCount ? "1" : "",
+    ].filter(Boolean).length;
+
+  const countSpecsSection = (d: LibraryFilterDraft) =>
+    [
+      d.minMP || d.maxMP ? "1" : "",
+      d.minSize || d.maxSize ? "1" : "",
+      d.addedFrom || d.addedTo ? "1" : "",
+      d.status,
+    ].filter(Boolean).length;
+
+  const [versionsOpen, setVersionsOpen] = useState(() => countVersionsSection(value) > 0);
+  const [specsOpen, setSpecsOpen] = useState(() => countSpecsSection(value) > 0);
 
   useEffect(() => {
     let alive = true;
@@ -195,8 +358,8 @@ export function FilterSheet({
         onClose();
       }
     };
-    window.addEventListener("keydown", handleKey, true);
-    return () => window.removeEventListener("keydown", handleKey, true);
+    document.addEventListener("keydown", handleKey, true);
+    return () => document.removeEventListener("keydown", handleKey, true);
   });
 
   useLayoutEffect(() => {
@@ -208,7 +371,7 @@ export function FilterSheet({
       setCoords({
         top,
         right: window.innerWidth - left - width,
-        maxHeight: Math.min(740, window.innerHeight - top - 16),
+        maxHeight: Math.min(760, window.innerHeight - top - 16),
       });
     };
     updatePosition();
@@ -245,10 +408,10 @@ export function FilterSheet({
     label: string,
     options: string[] | undefined,
   ) => (
-    <FilterChoiceField
+    <SearchableSelectField
       label={label}
       value={draft[`${key}Match`] === "missing" ? "missing" : draft[key] ? `value:${draft[key]}` : ""}
-      disabled={equipLoading && !equipment}
+      loading={equipLoading && !equipment}
       options={[
         ["", equipLoading && !equipment ? "正在读取照片库…" : `全部${label}`],
         ["missing", `无${label}记录`],
@@ -358,6 +521,25 @@ export function FilterSheet({
     (draft.minDHashCount && draft.maxDHashCount && Number(draft.minDHashCount) > Number(draft.maxDHashCount)) ||
     (draft.minDINOCount && draft.maxDINOCount && Number(draft.minDINOCount) > Number(draft.maxDINOCount));
 
+  const versionsActiveCount = countVersionsSection(draft);
+  const specsActiveCount = countSpecsSection(draft);
+  const hideKind = view === "videos" || view === "live";
+  const hideAlbumState = isAlbumDetail;
+
+  const draftFilterCount =
+    [
+      hideKind ? "" : draft.kind,
+      draft.format,
+      draft.orientation,
+      draft.location,
+      hideAlbumState ? "" : draft.albumState,
+      draft.camera || draft.cameraMatch === "missing" ? "1" : "",
+      draft.lens || draft.lensMatch === "missing" ? "1" : "",
+      draft.from || draft.to ? "1" : "",
+    ].filter(Boolean).length +
+    versionsActiveCount +
+    specsActiveCount;
+
   return createPortal(
     <div
       className={`filter-scrim ${!isPresent ? "is-closing" : ""}`}
@@ -400,36 +582,7 @@ export function FilterSheet({
           </header>
 
           <div className="filter-panel-content">
-            <section className="filter-section">
-              <h3>
-                <FileImage size={15} />
-                <span>照片内容与归属</span>
-              </h3>
-              <div className="filter-fields">
-                {renderEnumField("kind", "媒体类型")}
-                {renderEnumField("format", "原件格式")}
-                {renderEnumField("orientation", "构图")}
-                {renderEnumField("location", "定位信息")}
-                {renderEnumField("versions", "照片版本")}
-                {renderEnumField("grouping", "组合方式")}
-                {renderEnumField("albumState", "相片集归属")}
-              </div>
-            </section>
-
-            <section className="filter-section">
-              <h3>
-                <Scan size={15} />
-                <span>相似度判定</span>
-              </h3>
-              <div className="filter-fields">
-                {renderEnumField("dhashState", "近似版本判定")}
-                {renderEnumField("dinoState", "内容相似判定")}
-                {renderNumericRange("minDHashCount", "maxDHashCount", "近似版本数量", "项", 1, 1)}
-                {renderNumericRange("minDINOCount", "maxDINOCount", "内容相似数量", "项", 1, 1)}
-              </div>
-              <p className="filter-field-note">数量按整个照片库的当前相似结果统计，已忽略和最近删除的项目不计入。</p>
-            </section>
-
+            {/* High-Frequency Section 1: Date Range */}
             <section className="filter-section">
               <h3>
                 <CalendarDays size={15} />
@@ -442,36 +595,49 @@ export function FilterSheet({
                 <button type="button" onClick={() => applyQuickDays(30)}>
                   最近 30 天
                 </button>
+                <button type="button" onClick={() => applyQuickDays(90)}>
+                  最近 90 天
+                </button>
                 <button type="button" onClick={() => applyQuickDays()}>
                   今年
                 </button>
               </div>
-              {compact && months.length > 0 && <FilterChoiceField
-                className="filter-months"
-                label="拍摄月份"
-                value={months.find(({ month }) => {
-                  const bounds = resolveMonthBounds(month);
-                  return draft.from === bounds.from && draft.to === bounds.to;
-                })?.month || ""}
-                options={[
-                  ["", "全部月份 / 自定义日期"],
-                  ...months.map(({ month, count }) => [month, `${month} · ${count} 项`] as const),
-                ]}
-                onChange={(nextValue) => {
-                  const bounds = nextValue ? resolveMonthBounds(nextValue) : { from: "", to: "" };
-                  setDraft((previous) => ({ ...previous, ...bounds }));
-                }}
-              />}
+              {compact && months.length > 0 && (
+                <MonthScrubberBar
+                  months={months}
+                  from={draft.from}
+                  to={draft.to}
+                  variant="sheet"
+                  onSelectRange={(nextFrom, nextTo) =>
+                    setDraft((previous) => ({ ...previous, from: nextFrom, to: nextTo }))
+                  }
+                />
+              )}
               {renderDateRange("from", "to", "拍摄日期")}
-              {renderDateRange("addedFrom", "addedTo", "导入日期")}
             </section>
 
+            {/* High-Frequency Section 2: Content & Membership */}
+            <section className="filter-section">
+              <h3>
+                <FileImage size={15} />
+                <span>照片内容与归属</span>
+              </h3>
+              <div className="filter-fields">
+                {!hideKind && renderEnumField("kind", "媒体类型")}
+                {renderEnumField("format", "原件格式")}
+                {renderEnumField("orientation", "构图")}
+                {!hideAlbumState && renderEnumField("albumState", "相片集归属")}
+                {renderEnumField("location", "定位信息")}
+              </div>
+            </section>
+
+            {/* High-Frequency Section 3: Searchable Equipment */}
             <section className="filter-section">
               <h3>
                 <Camera size={15} />
                 <span>拍摄设备与镜头</span>
               </h3>
-              <div className="filter-fields">
+              <div className="filter-fields filter-fields-2col">
                 {renderEquipmentField("camera", "设备", equipment?.cameras)}
                 {renderEquipmentField("lens", "镜头", equipment?.lenses)}
               </div>
@@ -489,17 +655,66 @@ export function FilterSheet({
               )}
             </section>
 
-            <section className="filter-section">
-              <h3>
-                <SlidersHorizontal size={15} />
-                <span>文件规格与处理状态</span>
-              </h3>
-              <div className="filter-fields">
-                {renderNumericRange("minMP", "maxMP", "像素数", "MP", 1)}
-                {renderNumericRange("minSize", "maxSize", "原件大小", "MB", 1048576)}
-                {renderEnumField("status", "处理状态")}
-              </div>
-              <p className="filter-field-note">像素数、构图、大小和处理状态按主版本筛选。</p>
+            {/* Low-Frequency Collapsible Section 4: Versions & Similarity */}
+            <section className="filter-section filter-section-collapsible">
+              <button
+                type="button"
+                className="filter-collapse-toggle"
+                aria-expanded={versionsOpen}
+                onClick={() => setVersionsOpen((v) => !v)}
+              >
+                <span className="filter-collapse-title">
+                  <Layers3 size={15} />
+                  <span>版本与相似度</span>
+                  {versionsActiveCount > 0 && (
+                    <small className="filter-section-badge">{versionsActiveCount}</small>
+                  )}
+                </span>
+                <ChevronDown size={15} className={versionsOpen ? "is-open" : undefined} />
+              </button>
+              <CollapsibleRegion open={versionsOpen}>
+                <div className="filter-collapse-body">
+                  <div className="filter-fields">
+                    {renderEnumField("versions", "照片版本")}
+                    {renderEnumField("grouping", "组合方式")}
+                    {renderEnumField("dhashState", "近似版本判定")}
+                    {renderEnumField("dinoState", "内容相似判定")}
+                    {renderNumericRange("minDHashCount", "maxDHashCount", "近似版本数量", "项", 1, 1)}
+                    {renderNumericRange("minDINOCount", "maxDINOCount", "内容相似数量", "项", 1, 1)}
+                  </div>
+                  <p className="filter-field-note">数量按整个照片库的当前相似结果统计，已忽略和最近删除的项目不计入。</p>
+                </div>
+              </CollapsibleRegion>
+            </section>
+
+            {/* Low-Frequency Collapsible Section 5: File Specs & Status */}
+            <section className="filter-section filter-section-collapsible">
+              <button
+                type="button"
+                className="filter-collapse-toggle"
+                aria-expanded={specsOpen}
+                onClick={() => setSpecsOpen((v) => !v)}
+              >
+                <span className="filter-collapse-title">
+                  <SlidersHorizontal size={15} />
+                  <span>文件规格与状态</span>
+                  {specsActiveCount > 0 && (
+                    <small className="filter-section-badge">{specsActiveCount}</small>
+                  )}
+                </span>
+                <ChevronDown size={15} className={specsOpen ? "is-open" : undefined} />
+              </button>
+              <CollapsibleRegion open={specsOpen}>
+                <div className="filter-collapse-body">
+                  <div className="filter-fields">
+                    {renderNumericRange("minMP", "maxMP", "像素数", "MP", 1)}
+                    {renderNumericRange("minSize", "maxSize", "原件大小", "MB", 1048576)}
+                    {renderDateRange("addedFrom", "addedTo", "导入日期")}
+                    {renderEnumField("status", "处理状态")}
+                  </div>
+                  <p className="filter-field-note">像素数、构图、大小和处理状态按主版本筛选。</p>
+                </div>
+              </CollapsibleRegion>
             </section>
 
             {hasInvalidBounds && (
@@ -534,7 +749,7 @@ export function FilterSheet({
               disabled={!!hasInvalidBounds || invalidCounts || !isPresent}
             >
               <Check size={15} />
-              <span>应用筛选</span>
+              <span>{draftFilterCount > 0 ? `应用筛选 (${draftFilterCount})` : "应用筛选"}</span>
             </button>
           </footer>
         </form>

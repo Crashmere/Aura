@@ -294,12 +294,22 @@ a {
 .active-filters-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px 14px;
   flex-wrap: wrap;
   padding: 8px 24px;
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-hairline);
   animation: aura-bar-slide-down 0.2s var(--ease-out);
+}
+
+.active-filters-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
 }
 
 .active-filters-strip button {
@@ -334,44 +344,99 @@ a {
   font-weight: 500;
 }
 
-.month-scrubber-bar {
+.active-filters-summary {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.month-scrubber {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 24px 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
+  animation: aura-bar-slide-down 0.2s var(--ease-spring);
+}
+
+.month-scrubber.is-sheet {
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  margin-bottom: 10px;
+}
+
+.month-years-row,
+.month-pills-row {
   display: flex;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  padding: 8px 24px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-hairline);
-  animation: aura-bar-slide-down 0.22s var(--ease-spring);
+  scrollbar-width: none;
 }
 
-.month-scrubber-bar button {
+.month-years-row::-webkit-scrollbar,
+.month-pills-row::-webkit-scrollbar {
+  display: none;
+}
+
+.month-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: 999px;
   background: var(--bg-subtle);
+  color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
   transition:
-    background 0.18s var(--ease-out),
-    color 0.18s var(--ease-out),
-    transform 0.18s var(--ease-spring);
+    background 0.16s var(--ease-out),
+    color 0.16s var(--ease-out),
+    border-color 0.16s var(--ease-out),
+    transform 0.16s var(--ease-spring);
 }
 
-.month-scrubber-bar button:hover {
+.month-pill small {
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.month-pill:hover {
   background: var(--bg-active);
-  transform: translateY(-1px);
+  color: var(--text-primary);
 }
 
-.month-scrubber-bar button:active {
-  transform: scale(0.94);
+.month-pill:active {
+  transform: scale(0.95);
 }
 
-.month-scrubber-bar button.is-active {
+.month-year-pill.is-expanded {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.month-year-pill.has-selection:not(.is-expanded) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.month-pill.is-active {
   background: var(--text-primary);
   color: #ffffff;
+}
+
+.month-pill.is-active small {
+  opacity: 0.82;
 }
 
 .aura-content {

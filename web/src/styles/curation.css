@@ -1101,11 +1101,179 @@ article.task-row:hover {
   gap: 10px;
 }
 
+.filter-fields-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .filter-field {
   display: flex;
   flex-direction: column;
   min-width: 0;
   gap: 4px;
+  font-size: 12px;
+}
+
+.filter-field-label {
+  color: var(--text-secondary);
+}
+
+.filter-section-collapsible {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 10px;
+}
+
+.filter-collapse-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.filter-collapse-toggle:hover {
+  color: var(--text-primary);
+}
+
+.filter-collapse-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-section-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.filter-collapse-toggle svg.is-open,
+.filter-select-trigger svg.is-open {
+  transform: rotate(180deg);
+}
+
+.filter-collapse-body {
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-searchable-select {
+  position: relative;
+}
+
+.filter-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.filter-select-trigger:hover:not(:disabled) {
+  background: #faf9f6;
+}
+
+.filter-select-trigger.is-filter-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.filter-select-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: var(--z-popover);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  animation: aura-popover-in 0.14s var(--ease-out);
+}
+
+.filter-select-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-app);
+}
+
+.filter-select-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.filter-select-options {
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.filter-select-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.filter-select-options button:hover {
+  background: var(--bg-hover);
+}
+
+.filter-select-options button.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.filter-select-empty {
+  padding: 12px 8px;
+  text-align: center;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
@@ -1256,8 +1424,16 @@ article.task-row:hover {
   background: var(--bg-active);
 }
 
-.filter-presets button[aria-pressed="true"],
-.filter-presets button[aria-pressed="true"]:hover:not(:disabled) {
+.filter-presets button.is-default-active,
+.filter-presets button.is-default-active:hover:not(:disabled) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  font-weight: 550;
+}
+
+.filter-presets button.is-filter-active,
+.filter-presets button.is-filter-active:hover:not(:disabled) {
   background: var(--accent);
   color: #ffffff;
 }

@@ -438,6 +438,81 @@ export function resolveMonthBounds(monthKey: string): { from: string; to: string
   };
 }
 
+export function resolveYearBounds(year: string): { from: string; to: string } {
+  if (!/^\d{4}$/.test(year)) return { from: "", to: "" };
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
+export interface MonthBucket {
+  month: string;
+  count: number;
+}
+
+export interface YearMonthGroup {
+  year: string;
+  count: number;
+  months: MonthBucket[];
+}
+
+/** Aggregate flat YYYY-MM month buckets into descending year groups. */
+export function groupMonthsByYear(months: MonthBucket[]): YearMonthGroup[] {
+  const map = new Map<string, YearMonthGroup>();
+  for (const bucket of months) {
+    const year = /^\d{4}-\d{2}$/.test(bucket.month) ? bucket.month.slice(0, 4) : "未知";
+    let group = map.get(year);
+    if (!group) {
+      group = { year, count: 0, months: [] };
+      map.set(year, group);
+    }
+    group.count += bucket.count;
+    group.months.push(bucket);
+  }
+  return [...map.values()];
+}
+
+export function formatDateRangeLabel(from: string, to: string): string {
+  if (from && to && /^\d{4}-01-01$/.test(from) && to === `${from.slice(0, 4)}-12-31`) {
+    return `${from.slice(0, 4)} 全年`;
+  }
+  if (from && to && /^\d{4}-\d{2}-01$/.test(from)) {
+    const monthKey = from.slice(0, 7);
+    if (resolveMonthBounds(monthKey).to === to) return monthKey;
+  }
+  return `${from || "不限"} — ${to || "不限"}`;
+}
+
+/** Compute an honest matched-item summary using loaded items and /api/timeline counts. */
+export function computeMatchedCountText(
+  months: MonthBucket[],
+  from: string,
+  to: string,
+  loadedCount: number,
+  hasMore: boolean,
+): string | null {
+  if (!hasMore) {
+    return `共 ${loadedCount.toLocaleString("zh-CN")} 项`;
+  }
+  if (!from && !to && months.length > 0) {
+    const sum = months.reduce((acc, m) => acc + m.count, 0);
+    return `共 ${sum.toLocaleString("zh-CN")} 项`;
+  }
+  if (from && to && /^\d{4}-01-01$/.test(from) && to === `${from.slice(0, 4)}-12-31`) {
+    const year = from.slice(0, 4);
+    const sum = months
+      .filter((m) => m.month.startsWith(`${year}-`))
+      .reduce((acc, m) => acc + m.count, 0);
+    return `共 ${sum.toLocaleString("zh-CN")} 项`;
+  }
+  if (from && to && /^\d{4}-\d{2}-01$/.test(from)) {
+    const monthKey = from.slice(0, 7);
+    if (resolveMonthBounds(monthKey).to === to) {
+      const exact = months.find((m) => m.month === monthKey)?.count ?? loadedCount;
+      return `共 ${exact.toLocaleString("zh-CN")} 项`;
+    }
+  }
+  return `已加载 ${loadedCount.toLocaleString("zh-CN")}+ 项`;
+}
+
 // ============================================================================
 // 4. Network-Aware Media Policy & Bounded Preview Preloader
 // ============================================================================

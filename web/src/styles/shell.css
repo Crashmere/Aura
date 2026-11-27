@@ -8,6 +8,10 @@
   min-height: 100vh;
 }
 
+.aura-shell.is-sidebar-collapsed {
+  --sidebar-active-width: var(--sidebar-collapsed-width);
+}
+
 .aura-shell.is-selecting,
 .aura-shell.has-similar-batch {
   --toast-bottom-offset: 96px;
@@ -827,6 +831,11 @@
  * ============================================================================ */
 
 @media (max-width: 900px) {
+  .aura-shell,
+  .aura-shell.is-sidebar-collapsed {
+    --sidebar-active-width: 0px;
+  }
+
   .aura-shell.is-selecting,
   .aura-shell.has-similar-batch {
     --toast-bottom-offset: calc(124px + env(safe-area-inset-bottom));
