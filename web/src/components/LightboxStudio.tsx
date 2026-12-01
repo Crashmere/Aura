@@ -1,103 +1,47 @@
-import React, {
+import {
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
-  Camera,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Columns2,
-  Download,
-  Film,
-  FolderPlus,
-  History,
-  Info,
-  Layers3,
-  LoaderCircle,
-  MapPin,
-  MoreHorizontal,
-  Play,
-  RotateCcw,
-  RotateCw,
-  Scissors,
-  Sliders,
-  Sparkles,
-  Star,
-  Trash2,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
-import {
-  APP_BASE,
-  buildMediaUrl,
-  describeOriginalRole,
-  formatByteSize,
-  formatDurationClock,
-  formatHumanDate,
   normalizeQuarterAngle,
   orientedDimensions,
   projectVersionAsAsset,
   requestJson,
-  summarizeNativeAdjustments,
 } from "../core/client";
 import type {
   AssetDetailPayload,
   CatalogAsset,
-  NativeEditRecord,
   StoredFile,
 } from "../core/types";
 import { acquireCoverStrip, coverStripResource, useCoverStrip } from "../core/cover-strip";
-import { AssetAlbumBadges } from "./AssetAlbumBadges";
 import {
-  type NetworkMediaMode,
   schedulePreviewWarmup,
   updateMediaMode,
   useNetworkMediaPolicy,
 } from "../core/workspace";
+import { useIsPresent } from "../core/motion";
 import {
-  CollapsibleRegion,
-  MotionPresence,
-  useIsPresent,
-  useSlidingIndicator,
-} from "../core/motion";
-import { ActionButton, CompatibilityPlaybackGlyph, LiveRingsIcon, RoundIconButton, TimelineCrosshairIcon } from "./Icons";
-import { clampPhotoPan, usePageScrollLock, usePhotoViewGestures } from "../core/photo-view";
+  clampPhotoPan,
+  useCompactViewer,
+  usePageScrollLock,
+  usePhotoViewGestures,
+} from "../core/photo-view";
 import {
   type FramePlayheadState,
-  FrameTimelineStrip,
   ExactCoverPreview,
   PLAYER_SKIP_SECONDS,
   ProgressiveStagePhoto,
   StageVideoPlayer,
 } from "./StagePlayer";
-
-function pickMetaValue(meta: Record<string, unknown>, suffixes: string[]): string {
-  for (const suffix of suffixes) {
-    const key = Object.keys(meta).find(
-      (k) => k === suffix || k.endsWith(`:${suffix}`),
-    );
-    if (key && meta[key] !== undefined && meta[key] !== null && String(meta[key]).trim()) {
-      return String(meta[key]).trim();
-    }
-  }
-  return "";
-}
-
-function describeEditorSource(editor?: string): string {
-  if (!editor) return "原生编辑记录";
-  const lower = editor.toLowerCase();
-  if (lower.includes("camera")) return "Apple 相机";
-  if (lower.includes("mobileslideshow") || lower.includes("photos")) return "Apple 照片";
-  return editor;
-}
+import { LightboxTopbar } from "./lightbox/LightboxTopbar";
+import { LightboxEditBars } from "./lightbox/LightboxEditBars";
+import { LightboxInspector, type InspectorTabId } from "./lightbox/LightboxInspector";
+import { LightboxBottomBar } from "./lightbox/LightboxBottomBar";
 
 export function LightboxStudio({
   asset,
@@ -141,6 +85,7 @@ export function LightboxStudio({
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
   const isPresent = useIsPresent();
+  const compact = useCompactViewer();
   const mediaPolicy = useNetworkMediaPolicy();
   const [loadedDetail, setDetail] = useState<AssetDetailPayload | null>(null);
   const detail = loadedDetail?.asset.id === asset.id ? loadedDetail : null;
@@ -153,13 +98,10 @@ export function LightboxStudio({
   const [playbackDiagnosticsOpen, setPlaybackDiagnosticsOpen] = useState(false);
 
   const [infoOpen, setInfoOpen] = useState(false);
-  const [infoTab, setInfoTab] = useState<"overview" | "versions" | "edits" | "raw">("overview");
-  const inspectorTabs = useSlidingIndicator(`${infoOpen}:${infoTab}`, '[aria-selected="true"]');
-  const [metaFilter, setMetaFilter] = useState("");
+  const [infoTab, setInfoTab] = useState<InspectorTabId>("overview");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [locateMenuOpen, setLocateMenuOpen] = useState(false);
   const [locating, setLocating] = useState(false);
-  const locateMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [playerControlsHovered, setPlayerControlsHovered] = useState(false);
   const [filmstripOpen, setFilmstripOpen] = useState(false);
@@ -178,7 +120,6 @@ export function LightboxStudio({
   const [savingCover, setSavingCover] = useState(false);
   const [mutatingVersion, setMutatingVersion] = useState(false);
 
-  // Zoom & Pan state
   const [zoomScaleState, setZoomScale] = useState(1);
   const [panOffsetState, setPanOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -200,7 +141,6 @@ export function LightboxStudio({
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  // Navigation must not mount the outgoing asset's live/video resources for the new photo.
   const hasCurrentTransients = transientAssetId === asset.id;
   const selectedHash = hasCurrentTransients ? selectedHashState : "";
   const playingVideoFile = hasCurrentTransients ? playingVideoFileState : null;
@@ -218,22 +158,21 @@ export function LightboxStudio({
 
   useLayoutEffect(() => {
     if (zoomScale <= 1.01) {
-      setPanOffset(previous => previous.x || previous.y ? { x: 0, y: 0 } : previous);
+      setPanOffset((previous) => (previous.x || previous.y ? { x: 0, y: 0 } : previous));
     }
   }, [zoomScale]);
 
-  // Reset per-asset transient state when switching asset
   useLayoutEffect(() => {
     setTransientAssetId(asset.id);
     setSelectedHash("");
     setPlayingVideoFile(null);
     setPlayingLive(false);
     setVideoPlaying(false);
+    setPlaybackDiagnosticsOpen(false);
     setPlayerControlsHovered(false);
     setRotationDelta(0);
     setCoverPickerOpen(false);
     setMoreMenuOpen(false);
-    setLocateMenuOpen(false);
     setZoomScale(1);
     setPanOffset({ x: 0, y: 0 });
     setIsDragging(false);
@@ -243,12 +182,22 @@ export function LightboxStudio({
     clearTimeout(tapTimer.current);
   }, [asset.id]);
 
-  useEffect(() => () => {
-    clearTimeout(tapTimer.current);
-    clearTimeout(chromeTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      clearTimeout(tapTimer.current);
+      clearTimeout(chromeTimer.current);
+    },
+    [],
+  );
 
-  const chromePinned = playerControlsHovered || infoOpen || moreMenuOpen || locateMenuOpen || coverPickerOpen || rotationDelta !== 0;
+  const chromePinned =
+    playerControlsHovered ||
+    infoOpen ||
+    moreMenuOpen ||
+    playbackDiagnosticsOpen ||
+    coverPickerOpen ||
+    rotationDelta !== 0;
+
   useEffect(() => {
     clearTimeout(chromeTimer.current);
     if (chromePinned) {
@@ -258,26 +207,30 @@ export function LightboxStudio({
     }
     return () => clearTimeout(chromeTimer.current);
   }, [videoPlaying, chromeHidden, chromePinned, asset.id]);
-  useEffect(() => { if (!videoPlaying) setChromeHidden(false); }, [videoPlaying]);
+
+  useEffect(() => {
+    if (!videoPlaying) setChromeHidden(false);
+  }, [videoPlaying]);
 
   function revealChrome() {
     setChromeHidden(false);
     clearTimeout(chromeTimer.current);
-    if (videoPlaying && !chromePinned) chromeTimer.current = setTimeout(() => setChromeHidden(true), 2600);
+    if (videoPlaying && !chromePinned) {
+      chromeTimer.current = setTimeout(() => setChromeHidden(true), 2600);
+    }
   }
 
   useEffect(() => {
-    if (!locateMenuOpen) return;
+    if (!moreMenuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !locateMenuRef.current?.contains(event.target)) {
-        setLocateMenuOpen(false);
+      if (event.target instanceof Node && !moreMenuRef.current?.contains(event.target)) {
+        setMoreMenuOpen(false);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [locateMenuOpen]);
+  }, [moreMenuOpen]);
 
-  // Fetch full detail payload
   useEffect(() => {
     const ctrl = new AbortController();
     setDetailLoading(true);
@@ -297,14 +250,8 @@ export function LightboxStudio({
   }, [asset.id, asset.primary, asset.rotation, asset.cover?.revision, asset.variants]);
 
   const files = detail?.files || [];
-  const imageFiles = useMemo(
-    () => files.filter((f) => f.mime.startsWith("image/")),
-    [files],
-  );
-  const videoFiles = useMemo(
-    () => files.filter((f) => f.mime.startsWith("video/")),
-    [files],
-  );
+  const imageFiles = useMemo(() => files.filter((f) => f.mime.startsWith("image/")), [files]);
+  const videoFiles = useMemo(() => files.filter((f) => f.mime.startsWith("video/")), [files]);
   const versionSelectableFiles =
     asset.kind === "video" && !imageFiles.length ? videoFiles : imageFiles;
 
@@ -326,23 +273,20 @@ export function LightboxStudio({
     }
     return asset;
   }, [asset, detail, activeFile, playingVideoFile, files]);
-  const versionTabs = useSlidingIndicator(
-    `${effectiveAsset.primary}:${versionSelectableFiles.length}:${playingVideoFile?.hash || ""}`,
-    ".version-pill.is-active",
-  );
 
   const primaryAssetView = useMemo(() => {
     if (!detail) return asset;
     const priFile = files.find((f) => f.hash === detail.asset.primary);
     return priFile ? projectVersionAsAsset(detail.asset, priFile, files) : detail.asset;
   }, [detail, asset, files]);
+
   const assetAlbums = (detail?.asset || asset).albums || [];
   const similarCounts = detail?.asset.similarCounts || asset.similarCounts;
   const totalSimilarCount = (similarCounts?.dhash || 0) + (similarCounts?.dino || 0);
 
   async function locateAsset(albumId: string) {
     if (locating || isLocked) return;
-    setLocateMenuOpen(false);
+    setMoreMenuOpen(false);
     setLocating(true);
     try {
       await onLocateAsset(asset, albumId);
@@ -352,7 +296,8 @@ export function LightboxStudio({
   }
 
   const canNavigatePrev = positionIndex > 0;
-  const canNavigateNext = positionIndex >= 0 && (positionIndex < totalLoaded - 1 || hasMorePages);
+  const canNavigateNext =
+    positionIndex >= 0 && (positionIndex < totalLoaded - 1 || hasMorePages);
 
   const navigateBy = (delta: -1 | 1) => {
     const idx = neighbors.findIndex((x) => x.id === asset.id);
@@ -364,7 +309,6 @@ export function LightboxStudio({
     }
   };
 
-  // Warmup adjacent previews when clear photo finishes decoding
   const handleClearPhotoReady = () => {
     const idx = neighbors.findIndex((x) => x.id === asset.id);
     if (idx < 0) return;
@@ -376,15 +320,19 @@ export function LightboxStudio({
 
   const isLocked =
     !!asset.deletionPending || savingRotation || savingCover || mutatingVersion;
-  const isVideoStage =
-    effectiveAsset.kind === "video" || playingLive || coverPickerOpen;
+  const isVideoStage = effectiveAsset.kind === "video" || playingLive || coverPickerOpen;
   const dims = orientedDimensions({
     ...effectiveAsset,
     rotation: normalizeQuarterAngle((effectiveAsset.rotation || 0) + rotationDelta),
   });
-  const fit = dims.width > 0 && dims.height > 0 && stageSize.width > 0 && stageSize.height > 0
-    ? Math.min(stageSize.width / dims.width, stageSize.height / dims.height) : 1;
-  const widthZoom = dims.width > 0 && stageSize.width > 0 ? Math.max(1, stageSize.width / (dims.width * fit)) : 1;
+  const fit =
+    dims.width > 0 && dims.height > 0 && stageSize.width > 0 && stageSize.height > 0
+      ? Math.min(stageSize.width / dims.width, stageSize.height / dims.height)
+      : 1;
+  const widthZoom =
+    dims.width > 0 && stageSize.width > 0
+      ? Math.max(1, stageSize.width / (dims.width * fit))
+      : 1;
   const longPhoto = !isVideoStage && dims.height >= dims.width * 2.5 && widthZoom > 1.05;
   const maximumZoom = longPhoto ? Math.max(5, widthZoom) : 5;
   const canPickCover =
@@ -392,23 +340,39 @@ export function LightboxStudio({
     (effectiveAsset.kind === "live" && !!effectiveAsset.motion);
   const stripResource = coverStripResource(effectiveAsset);
   const stripState = useCoverStrip(stripResource, coverPickerOpen);
+
   useEffect(() => {
     if (!stripResource || !isPresent || covered || !mediaPolicy.prefetch) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      if (!document.hidden) void acquireCoverStrip(stripResource, controller.signal).then((loaded) => loaded.release(), () => {});
+      if (!document.hidden) {
+        void acquireCoverStrip(stripResource, controller.signal).then(
+          (loaded) => loaded.release(),
+          () => {},
+        );
+      }
     }, 400);
-    const stopHidden = () => { if (document.hidden) controller.abort(); };
+    const stopHidden = () => {
+      if (document.hidden) controller.abort();
+    };
     document.addEventListener("visibilitychange", stopHidden);
-    return () => { clearTimeout(timer); controller.abort(); document.removeEventListener("visibilitychange", stopHidden); };
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      document.removeEventListener("visibilitychange", stopHidden);
+    };
   }, [stripResource, isPresent, covered, mediaPolicy.prefetch]);
+
   const hasRotationChange = normalizeQuarterAngle(rotationDelta) !== 0;
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const observer = new ResizeObserver(([entry]) => {
-      setStageSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      setStageSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
       pointersRef.current.clear();
       gestureStartRef.current = null;
       setIsDragging(false);
@@ -416,17 +380,32 @@ export function LightboxStudio({
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
+
   useLayoutEffect(() => {
     const scale = Math.min(maximumZoom, zoomScale);
-    setZoomScale(previous => Math.min(maximumZoom, previous));
-    setPanOffset(previous => {
-      const next = clampPhotoPan(previous, scale, stageSize.width, stageSize.height, dims.width, dims.height);
+    setZoomScale((previous) => Math.min(maximumZoom, previous));
+    setPanOffset((previous) => {
+      const next = clampPhotoPan(
+        previous,
+        scale,
+        stageSize.width,
+        stageSize.height,
+        dims.width,
+        dims.height,
+      );
       return next.x === previous.x && next.y === previous.y ? previous : next;
     });
   }, [stageSize.width, stageSize.height, dims.width, dims.height, maximumZoom]);
 
   function boundPan(pan: { x: number; y: number }, scale: number) {
-    return clampPhotoPan(pan, scale, stageSize.width, stageSize.height, dims.width, dims.height);
+    return clampPhotoPan(
+      pan,
+      scale,
+      stageSize.width,
+      stageSize.height,
+      dims.width,
+      dims.height,
+    );
   }
 
   function zoomToWidth() {
@@ -435,15 +414,22 @@ export function LightboxStudio({
   }
 
   const trackpadActive = usePhotoViewGestures({
-    stageRef, scale: zoomScale, pan: panOffset,
+    stageRef,
+    scale: zoomScale,
+    pan: panOffset,
     enabled: isPresent && !covered && !coverPickerOpen,
     navigationOnly: isVideoStage,
-    imageSize: dims, maximum: maximumZoom,
-    onChange: view => { setZoomScale(view.scale); setPanOffset(view.pan); },
-    onNavigate: direction => { if (!isLocked) navigateBy(direction); },
+    imageSize: dims,
+    maximum: maximumZoom,
+    onChange: (view) => {
+      setZoomScale(view.scale);
+      setPanOffset(view.pan);
+    },
+    onNavigate: (direction) => {
+      if (!isLocked) navigateBy(direction);
+    },
   });
 
-  // Rotate handler
   const rotateBy = (step: -90 | 90) => {
     if (isLocked || coverPickerOpen) return;
     setZoomScale(1);
@@ -477,27 +463,37 @@ export function LightboxStudio({
     }
   }
 
-  // Cover frame save / reset
   const openCoverEditor = () => {
     if (!canPickCover || isLocked) return;
     const video = stageRef.current?.querySelector("video");
-    const timeline = stageRef.current?.querySelector<HTMLInputElement>('.player-seek input[type="range"]');
-    const playbackTime = video && video.readyState >= 1
-      ? video.currentTime
-      : timeline ? Number(timeline.value) : effectiveAsset.cover?.time ?? 0;
-    const catalogDuration = effectiveAsset.kind === "live"
-      ? effectiveAsset.motionDuration
-      : effectiveAsset.duration;
-    const playbackDuration = video && Number.isFinite(video.duration) && video.duration > 0
-      ? video.duration
-      : catalogDuration || 0;
-    const frameRate = (effectiveAsset.kind === "live"
-      ? effectiveAsset.motionFrameRate
-      : effectiveAsset.frameRate) || 30;
-    const initialSec = Math.max(0, Math.min(
-      playbackDuration ? Math.max(0, playbackDuration - 0.5 / frameRate) : Infinity,
-      Number.isFinite(playbackTime) ? playbackTime : 0,
-    ));
+    const timeline = stageRef.current?.querySelector<HTMLInputElement>(
+      '.player-seek input[type="range"]',
+    );
+    const playbackTime =
+      video && video.readyState >= 1
+        ? video.currentTime
+        : timeline
+          ? Number(timeline.value)
+          : effectiveAsset.cover?.time ?? 0;
+    const catalogDuration =
+      effectiveAsset.kind === "live"
+        ? effectiveAsset.motionDuration
+        : effectiveAsset.duration;
+    const playbackDuration =
+      video && Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : catalogDuration || 0;
+    const frameRate =
+      (effectiveAsset.kind === "live"
+        ? effectiveAsset.motionFrameRate
+        : effectiveAsset.frameRate) || 30;
+    const initialSec = Math.max(
+      0,
+      Math.min(
+        playbackDuration ? Math.max(0, playbackDuration - 0.5 / frameRate) : Infinity,
+        Number.isFinite(playbackTime) ? playbackTime : 0,
+      ),
+    );
     video?.pause();
     setRotationDelta(0);
     setPlayingLive(false);
@@ -548,7 +544,6 @@ export function LightboxStudio({
     }
   }
 
-  // Version primary & split actions
   async function setAsPrimaryVersion(hash: string) {
     if (mutatingVersion || isLocked) return;
     setMutatingVersion(true);
@@ -581,10 +576,27 @@ export function LightboxStudio({
     }
   }
 
-  // Keyboard shortcuts
+  const combinedMeta = detail?.metadata || {};
+  const matchedEdits = useMemo(() => {
+    if (!detail?.edits?.length) return [];
+    const activeSourceKey = activeFile?.hints?.sourceKey;
+    if (typeof activeSourceKey === "string" && activeSourceKey) {
+      const exact = detail.edits.filter((ed) => ed.sourceKey === activeSourceKey);
+      if (exact.length) return exact;
+    }
+    return detail.edits;
+  }, [detail?.edits, activeFile]);
+
+  useEffect(() => {
+    if (infoTab === "edits" && matchedEdits.length === 0) {
+      setInfoTab("overview");
+    }
+  }, [infoTab, matchedEdits.length]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isPresent || covered || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (!isPresent || covered || e.defaultPrevented || e.isComposing || e.keyCode === 229)
+        return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const target = e.target instanceof HTMLElement ? e.target : null;
@@ -593,16 +605,19 @@ export function LightboxStudio({
       const inInput =
         target?.isContentEditable ||
         target?.closest('input, textarea, select, [role="textbox"], [role="combobox"]');
-      const playerSlider = isVideoStage && target instanceof HTMLInputElement
-        && target.type === "range" && !!stageRef.current?.contains(target);
+      const playerSlider =
+        isVideoStage &&
+        target instanceof HTMLInputElement &&
+        target.type === "range" &&
+        !!stageRef.current?.contains(target);
 
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (locateMenuOpen) {
-          setLocateMenuOpen(false);
-        } else if (moreMenuOpen) {
+        if (moreMenuOpen) {
           setMoreMenuOpen(false);
+        } else if (playbackDiagnosticsOpen) {
+          setPlaybackDiagnosticsOpen(false);
         } else if (coverPickerOpen) {
           setCoverPickerOpen(false);
         } else if (hasRotationChange) {
@@ -614,6 +629,8 @@ export function LightboxStudio({
         } else if (zoomScale > 1.01) {
           setZoomScale(1);
           setPanOffset({ x: 0, y: 0 });
+        } else if (compact && infoOpen) {
+          setInfoOpen(false);
         } else {
           onClose();
         }
@@ -640,10 +657,23 @@ export function LightboxStudio({
         const video = root?.querySelector("video");
         if (!video || isLocked) return;
         const key = e.key.toLowerCase();
-        const shortcut = key === " " ? "[data-player-toggle]" : key === "m" ? "[data-player-mute]" : key === "f" ? "[data-player-fullscreen]" : key === "," ? "[data-player-previous-frame]" : key === "." ? "[data-player-next-frame]" : undefined;
+        const shortcut =
+          key === " "
+            ? "[data-player-toggle]"
+            : key === "m"
+              ? "[data-player-mute]"
+              : key === "f"
+                ? "[data-player-fullscreen]"
+                : key === ","
+                  ? "[data-player-previous-frame]"
+                  : key === "."
+                    ? "[data-player-next-frame]"
+                    : undefined;
         if (shortcut) {
           e.preventDefault();
-          if (!e.repeat || key === "," || key === ".") root?.querySelector<HTMLButtonElement>(shortcut)?.click();
+          if (!e.repeat || key === "," || key === ".") {
+            root?.querySelector<HTMLButtonElement>(shortcut)?.click();
+          }
         } else if (key === "j") {
           e.preventDefault();
           video.currentTime = Math.max(0, video.currentTime - PLAYER_SKIP_SECONDS);
@@ -660,10 +690,15 @@ export function LightboxStudio({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // Pointer gestures on photo stage
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (isVideoStage || isLocked || e.button !== 0 ||
-      (e.target instanceof Element && e.target.closest("button, a, input"))) return;
+    if (
+      isVideoStage ||
+      isLocked ||
+      e.button !== 0 ||
+      (e.target instanceof Element && e.target.closest("button, a, input"))
+    ) {
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pts = [...pointersRef.current.values()];
@@ -703,15 +738,30 @@ export function LightboxStudio({
     if (pts.length === 2 && start.pinchDist > 0) {
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       setIsDragging(true);
-      const nextZoom = Math.max(1, Math.min(maximumZoom, start.startZoom * (dist / start.pinchDist)));
+      const nextZoom = Math.max(
+        1,
+        Math.min(maximumZoom, start.startZoom * (dist / start.pinchDist)),
+      );
       const rect = stageRef.current!.getBoundingClientRect();
-      const midpoint = { x: (pts[0].x + pts[1].x) / 2 - rect.left - rect.width / 2,
-        y: (pts[0].y + pts[1].y) / 2 - rect.top - rect.height / 2 };
-      const anchor = { x: start.x - rect.left - rect.width / 2, y: start.y - rect.top - rect.height / 2 };
+      const midpoint = {
+        x: (pts[0].x + pts[1].x) / 2 - rect.left - rect.width / 2,
+        y: (pts[0].y + pts[1].y) / 2 - rect.top - rect.height / 2,
+      };
+      const anchor = {
+        x: start.x - rect.left - rect.width / 2,
+        y: start.y - rect.top - rect.height / 2,
+      };
       const ratio = nextZoom / start.startZoom;
       setZoomScale(nextZoom);
-      setPanOffset(boundPan({ x: midpoint.x - (anchor.x - start.panX) * ratio,
-        y: midpoint.y - (anchor.y - start.panY) * ratio }, nextZoom));
+      setPanOffset(
+        boundPan(
+          {
+            x: midpoint.x - (anchor.x - start.panX) * ratio,
+            y: midpoint.y - (anchor.y - start.panY) * ratio,
+          },
+          nextZoom,
+        ),
+      );
       return;
     }
 
@@ -733,8 +783,16 @@ export function LightboxStudio({
     const start = gestureStartRef.current;
     if (pointersRef.current.size === 1 && start?.pinched) {
       const remaining = [...pointersRef.current.values()][0];
-      gestureStartRef.current = { x: remaining.x, y: remaining.y, panX: panOffset.x,
-        panY: panOffset.y, pinchDist: 0, startZoom: zoomScale, moved: true, pinched: true };
+      gestureStartRef.current = {
+        x: remaining.x,
+        y: remaining.y,
+        panX: panOffset.x,
+        panY: panOffset.y,
+        pinchDist: 0,
+        startZoom: zoomScale,
+        moved: true,
+        pinched: true,
+      };
       return;
     }
     if (pointersRef.current.size === 0) {
@@ -749,7 +807,11 @@ export function LightboxStudio({
     if (!start.moved) {
       const now = Date.now();
       const last = lastTapRef.current;
-      if (last && now - last.time < 280 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 32) {
+      if (
+        last &&
+        now - last.time < 280 &&
+        Math.hypot(e.clientX - last.x, e.clientY - last.y) < 32
+      ) {
         clearTimeout(tapTimer.current);
         lastTapRef.current = null;
         if (zoomScale > 1.01) {
@@ -759,12 +821,21 @@ export function LightboxStudio({
           const rect = stageRef.current!.getBoundingClientRect();
           const scale = longPhoto ? widthZoom : 2.5;
           setZoomScale(scale);
-          setPanOffset(boundPan({ x: (e.clientX - rect.left - rect.width / 2) * (1 - scale),
-            y: (e.clientY - rect.top - rect.height / 2) * (1 - scale) }, scale));
+          setPanOffset(
+            boundPan(
+              {
+                x: (e.clientX - rect.left - rect.width / 2) * (1 - scale),
+                y: (e.clientY - rect.top - rect.height / 2) * (1 - scale),
+              },
+              scale,
+            ),
+          );
         }
       } else {
         lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
-        tapTimer.current = setTimeout(() => { if (!chromePinned) setChromeHidden((v) => !v); }, 280);
+        tapTimer.current = setTimeout(() => {
+          if (!chromePinned) setChromeHidden((v) => !v);
+        }, 280);
       }
       return;
     }
@@ -779,43 +850,11 @@ export function LightboxStudio({
     }
   };
 
-  const combinedMeta = detail?.metadata || {};
-  const cameraText = pickMetaValue(combinedMeta, ["Model", "Make"]);
-  const lensText = pickMetaValue(combinedMeta, [
-    "LensModel",
-    "Lens",
-    "LensID",
-    "LensSpecification",
-  ]);
-  const focalText = pickMetaValue(combinedMeta, ["FocalLength"]);
-  const apertureText = pickMetaValue(combinedMeta, ["FNumber", "ApertureValue"]);
-  const shutterText = pickMetaValue(combinedMeta, ["ExposureTime", "ShutterSpeedValue"]);
-  const isoText = pickMetaValue(combinedMeta, ["ISO", "ISOSpeedRatings"]);
-  const gpsText = pickMetaValue(combinedMeta, ["GPSPosition", "GPSCoordinates"]);
-
-  const matchedEdits = useMemo(() => {
-    if (!detail?.edits?.length) return [];
-    const activeSourceKey = activeFile?.hints?.sourceKey;
-    if (typeof activeSourceKey === "string" && activeSourceKey) {
-      const exact = detail.edits.filter((ed) => ed.sourceKey === activeSourceKey);
-      if (exact.length) return exact;
-    }
-    return detail.edits;
-  }, [detail?.edits, activeFile]);
-
-  const filteredMetaEntries = useMemo(() => {
-    const entries = Object.entries(combinedMeta);
-    const q = metaFilter.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
-      ([k, v]) =>
-        k.toLowerCase().includes(q) || String(v).toLowerCase().includes(q),
-    );
-  }, [combinedMeta, metaFilter]);
+  const hasVersionStrip = versionSelectableFiles.length > 1 && !coverPickerOpen;
 
   return (
     <div
-      className={`lightbox-studio ${chromeHidden ? "is-immersive" : ""} ${infoOpen ? "with-inspector" : ""} ${filmstripOpen ? "with-filmstrip" : ""}`}
+      className={`lightbox-studio ${chromeHidden ? "is-immersive" : ""} ${infoOpen ? "with-inspector" : ""} ${filmstripOpen ? "with-filmstrip" : ""} ${hasVersionStrip ? "has-version-strip" : ""}`}
       ref={rootRef}
       tabIndex={-1}
       inert={covered}
@@ -823,406 +862,82 @@ export function LightboxStudio({
       aria-modal={!covered}
       aria-label={effectiveAsset.name}
     >
-      {/* Top Bar */}
-      <header className="lightbox-topbar">
-        <div className="lightbox-title-group">
-          <RoundIconButton title="返回照片库（Esc）" onClick={onClose}>
-            <X size={20} />
-          </RoundIconButton>
-          <div className="lightbox-title-text">
-            <strong>{effectiveAsset.name}</strong>
-            <AssetAlbumBadges asset={effectiveAsset} />
-            <small>
-              {formatHumanDate(effectiveAsset.capturedAt, true)} · {dims.width} ×{" "}
-              {dims.height} · {formatByteSize(effectiveAsset.size)}
-              {totalLoaded > 0 ? ` · ${positionIndex + 1} / ${totalLoaded}` : ""}
-            </small>
-          </div>
-        </div>
+      <LightboxTopbar
+        asset={asset}
+        effectiveAsset={effectiveAsset}
+        dims={dims}
+        positionIndex={positionIndex}
+        totalLoaded={totalLoaded}
+        assetAlbums={assetAlbums}
+        currentAlbumId={currentAlbumId}
+        totalSimilarCount={totalSimilarCount}
+        isLocked={isLocked}
+        locating={locating}
+        isVideoStage={isVideoStage}
+        playingLive={playingLive}
+        coverPickerOpen={coverPickerOpen}
+        canPickCover={canPickCover}
+        longPhoto={longPhoto}
+        zoomScale={zoomScale}
+        filmstripOpen={filmstripOpen}
+        infoOpen={infoOpen}
+        moreMenuOpen={moreMenuOpen}
+        moreMenuRef={moreMenuRef}
+        mediaMode={mediaPolicy.mode}
+        onClose={onClose}
+        onToggleLive={() => {
+          setNavDir("fade");
+          setPlayingLive((v) => !v);
+        }}
+        onOpenAlbumAdd={onOpenAlbumAdd}
+        onOpenSimilar={() => onOpenSimilar(detail?.asset || asset)}
+        onUpdateAsset={onUpdateAsset}
+        onRequestPurge={() => onRequestPurge(asset)}
+        onToggleMoreMenu={() => setMoreMenuOpen((v) => !v)}
+        onCloseMoreMenu={() => setMoreMenuOpen(false)}
+        onToggleInfo={() => setInfoOpen((v) => !v)}
+        onZoomToWidth={zoomToWidth}
+        onResetZoom={() => {
+          setZoomScale(1);
+          setPanOffset({ x: 0, y: 0 });
+        }}
+        onRotateBy={rotateBy}
+        onOpenCoverEditor={openCoverEditor}
+        onToggleFilmstrip={() => setFilmstripOpen((v) => !v)}
+        onLocateAsset={(albumId) => void locateAsset(albumId)}
+        onRemoveFromAlbum={onRemoveFromAlbum}
+        onOpenSplitHistory={onOpenSplitHistory}
+        onTriggerCompatibilityPlayback={() => {
+          rootRef.current
+            ?.querySelector<HTMLButtonElement>("[data-player-compatibility]")
+            ?.click();
+        }}
+        onOpenDiagnostics={() => setPlaybackDiagnosticsOpen(true)}
+        onChangeMediaMode={updateMediaMode}
+      />
 
-        <div className="lightbox-toolbar">
-          {effectiveAsset.kind === "live" && !!effectiveAsset.motion && !coverPickerOpen && (
-            <button
-              type="button"
-              className={`lightbox-pill-btn ${playingLive ? "is-active" : ""}`}
-              onClick={() => {
-                setNavDir("fade");
-                setPlayingLive((v) => !v);
-              }}
-              title="播放实况照片"
-            >
-              <LiveRingsIcon size={15} />
-              <span>{playingLive ? "停止实况" : "实况"}</span>
-            </button>
-          )}
+      <LightboxEditBars
+        effectiveAsset={effectiveAsset}
+        hasRotationChange={hasRotationChange}
+        rotationDelta={rotationDelta}
+        savingRotation={savingRotation}
+        coverPickerOpen={coverPickerOpen}
+        frameState={frameState}
+        savingCover={savingCover}
+        stripState={stripState}
+        onCancelRotation={() => setRotationDelta(0)}
+        onSaveRotation={() => void saveRotationDecision()}
+        onCloseCoverPicker={() => setCoverPickerOpen(false)}
+        onCommitCover={(t) => void commitCoverDecision(t)}
+        onSeekCoverFrame={(t) => {
+          const video = stageRef.current?.querySelector("video");
+          if (video) {
+            video.pause();
+            video.currentTime = t;
+          }
+        }}
+      />
 
-          {!isVideoStage && (
-            <>
-              <RoundIconButton
-                title="缩小视图"
-                disabled={zoomScale <= 1.01}
-                onClick={() => {
-                  setZoomScale(1);
-                  setPanOffset({ x: 0, y: 0 });
-                }}
-              >
-                <ZoomOut size={18} />
-              </RoundIconButton>
-              <RoundIconButton
-                title="放大视图"
-                onClick={() =>
-                  setZoomScale((z) => (z > 2 ? 1 : Math.min(4, z + 1.25)))
-                }
-              >
-                <ZoomIn size={18} />
-              </RoundIconButton>
-            </>
-          )}
-
-          <RoundIconButton
-            title="向左旋转 90°"
-            disabled={isLocked || coverPickerOpen}
-            onClick={() => rotateBy(-90)}
-          >
-            <RotateCcw size={18} />
-          </RoundIconButton>
-          <RoundIconButton
-            title="向右旋转 90°（R）"
-            disabled={isLocked || coverPickerOpen}
-            onClick={() => rotateBy(90)}
-          >
-            <RotateCw size={18} />
-          </RoundIconButton>
-
-          {canPickCover && (
-            <button
-              type="button"
-              className={`lightbox-pill-btn ${coverPickerOpen ? "is-active" : ""}`}
-              disabled={isLocked}
-              onClick={() =>
-                coverPickerOpen ? setCoverPickerOpen(false) : openCoverEditor()
-              }
-            >
-              <Film size={15} />
-              <span>{effectiveAsset.kind === "live" ? "实况主画面" : "视频封面"}</span>
-            </button>
-          )}
-
-          {!asset.trashedAt && (
-            <div className="lightbox-more-wrap" ref={locateMenuRef}>
-              <button type="button"
-                className={`icon-btn ${locateMenuOpen ? "is-active" : ""}`}
-                title="定位照片" aria-label="定位照片"
-                aria-haspopup={assetAlbums.length > 1 ? "menu" : undefined}
-                aria-expanded={assetAlbums.length > 1 ? locateMenuOpen : undefined}
-                disabled={isLocked || locating}
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  if (assetAlbums.length > 1) setLocateMenuOpen((open) => !open);
-                  else void locateAsset(assetAlbums[0]?.id || "");
-                }}>
-                {locating ? <LoaderCircle size={18} className="spin" /> : <TimelineCrosshairIcon />}
-              </button>
-              <MotionPresence present={locateMenuOpen} variant="menu">
-                {locateMenuOpen && (
-                  <div className="lightbox-dropdown lightbox-locate-dropdown" role="menu" aria-label="定位到">
-                    <button type="button" role="menuitem" onClick={() => void locateAsset("")}>
-                      照片库
-                    </button>
-                    {assetAlbums.map((album) => (
-                      <button key={album.id} type="button" role="menuitem" title={album.name}
-                        onClick={() => void locateAsset(album.id)}>
-                        {album.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </MotionPresence>
-            </div>
-          )}
-
-          {!asset.trashedAt && (
-            <RoundIconButton
-              title="加入相片集"
-              disabled={isLocked}
-              onClick={onOpenAlbumAdd}
-            >
-              <FolderPlus size={18} />
-            </RoundIconButton>
-          )}
-
-          {!asset.trashedAt && (
-            <button
-              type="button"
-              className={`icon-btn lightbox-similar-btn mobile-viewer-similar ${totalSimilarCount > 0 ? "has-similar" : ""}`}
-              title={totalSimilarCount > 0 ? `查看相似照片（${totalSimilarCount} 项候选）` : "查看相似照片"}
-              aria-label={totalSimilarCount > 0 ? `查看相似照片，共 ${totalSimilarCount} 项候选` : "查看相似照片"}
-              disabled={isLocked}
-              onClick={() => onOpenSimilar(detail?.asset || asset)}
-            >
-              <Sparkles size={17} />
-              {totalSimilarCount > 0 && (
-                <span className="lightbox-similar-count">{totalSimilarCount}</span>
-              )}
-            </button>
-          )}
-
-          <a
-            className="icon-btn"
-            href={
-              asset.variants > 1
-                ? `${APP_BASE}api/assets/${asset.id}/download`
-                : buildMediaUrl(effectiveAsset.primary, "original")
-            }
-            download
-            title={asset.variants > 1 ? "打包下载全部原件（ZIP）" : "下载当前原件"}
-            aria-label="下载原件"
-          >
-            <Download size={18} />
-          </a>
-
-          {asset.trashedAt ? (
-            <>
-              <ActionButton
-                variant="primary"
-                disabled={isLocked}
-                onClick={() => void onUpdateAsset({ trash: false })}
-              >
-                恢复照片
-              </ActionButton>
-              <ActionButton
-                variant="danger"
-                disabled={isLocked}
-                onClick={() => onRequestPurge(asset)}
-              >
-                <Trash2 size={15} />
-                <span>永久删除</span>
-              </ActionButton>
-            </>
-          ) : (
-            <RoundIconButton
-              title="移入最近删除"
-              disabled={isLocked}
-              onClick={() => void onUpdateAsset({ trash: true })}
-            >
-              <Trash2 size={18} />
-            </RoundIconButton>
-          )}
-
-          <div className="lightbox-more-wrap">
-            <RoundIconButton
-              title="更多操作与画质策略"
-              active={moreMenuOpen}
-              onClick={() => {
-                setLocateMenuOpen(false);
-                setMoreMenuOpen((v) => !v);
-              }}
-            >
-              <MoreHorizontal size={18} />
-            </RoundIconButton>
-
-            <MotionPresence present={moreMenuOpen} variant="menu">
-              {moreMenuOpen && (
-                <div className="lightbox-dropdown" role="menu">
-                  {isVideoStage && !coverPickerOpen && <>
-                    <button type="button" role="menuitem" disabled={isLocked} onClick={() => {
-                      rootRef.current?.querySelector<HTMLButtonElement>("[data-player-compatibility]")?.click();
-                      setMoreMenuOpen(false);
-                    }}><CompatibilityPlaybackGlyph size={16} />使用兼容模式播放</button>
-                    <button type="button" role="menuitem" onClick={() => {
-                      setPlaybackDiagnosticsOpen(true);
-                      setMoreMenuOpen(false);
-                    }}><Info size={16} />播放诊断</button>
-                    <hr />
-                  </>}
-                  <div className="mobile-viewer-actions">
-                    {longPhoto && <button type="button" role="menuitem" disabled={isLocked} onClick={() => { zoomToWidth(); setMoreMenuOpen(false); }}><ZoomIn size={16} />适应宽度阅读</button>}
-                    {!isVideoStage && zoomScale > 1.01 && <button type="button" role="menuitem" onClick={() => { setZoomScale(1); setPanOffset({ x: 0, y: 0 }); setMoreMenuOpen(false); }}><ZoomOut size={16} />查看整图</button>}
-                    <button type="button" role="menuitem" disabled={isLocked || coverPickerOpen} onClick={() => { rotateBy(-90); setMoreMenuOpen(false); }}><RotateCcw size={16} />向左旋转</button>
-                    <button type="button" role="menuitem" disabled={isLocked || coverPickerOpen} onClick={() => { rotateBy(90); setMoreMenuOpen(false); }}><RotateCw size={16} />向右旋转</button>
-                    {canPickCover && <button type="button" role="menuitem" disabled={isLocked} onClick={() => { openCoverEditor(); setMoreMenuOpen(false); }}><Film size={16} />{effectiveAsset.kind === "live" ? "选择实况主画面" : "选择视频封面"}</button>}
-                    <button type="button" role="menuitem" onClick={() => { setFilmstripOpen(v => !v); setMoreMenuOpen(false); }}><Layers3 size={16} />{filmstripOpen ? "收起相邻照片与版本" : "相邻照片与版本"}</button>
-                    {!asset.trashedAt && <>
-                      <button type="button" role="menuitem" disabled={isLocked} onClick={() => { setMoreMenuOpen(false); onOpenAlbumAdd(); }}><FolderPlus size={16} />加入相片集</button>
-                      <button type="button" role="menuitem" disabled={isLocked || locating} onClick={() => { setMoreMenuOpen(false); void locateAsset(currentAlbumId || assetAlbums[0]?.id || ""); }}><TimelineCrosshairIcon />定位照片</button>
-                    </>}
-                    <a role="menuitem" href={asset.variants > 1 ? `${APP_BASE}api/assets/${asset.id}/download` : buildMediaUrl(effectiveAsset.primary, "original")} download><Download size={16} />下载原件</a>
-                    <button type="button" role="menuitem" disabled={isLocked} onClick={() => { setMoreMenuOpen(false); void onUpdateAsset({ trash: !asset.trashedAt }); }}><Trash2 size={16} />{asset.trashedAt ? "恢复照片" : "移入最近删除"}</button>
-                    {asset.trashedAt && <button type="button" role="menuitem" disabled={isLocked} onClick={() => { setMoreMenuOpen(false); onRequestPurge(asset); }}><Trash2 size={16} />永久删除</button>}
-                    <hr />
-                  </div>
-                  {!asset.trashedAt && (
-                    <button type="button" role="menuitem" disabled={isLocked} onClick={() => {
-                      setMoreMenuOpen(false);
-                      onOpenSimilar(detail?.asset || asset);
-                    }}>
-                      <Sparkles size={14} />
-                      <span>
-                        {totalSimilarCount > 0
-                          ? `查看相似${asset.kind === "video" ? "视频" : "照片"} (${totalSimilarCount})`
-                          : `查看相似${asset.kind === "video" ? "视频" : "照片"}`}
-                      </span>
-                    </button>
-                  )}
-                  <div className="dropdown-group-label">清晰图加载策略</div>
-                  {(
-                    [
-                      ["auto", "自动（按网络状况）"],
-                      ["quality", "始终高清并预读相邻"],
-                      ["save", "省流（手动点按加载）"],
-                    ] as [NetworkMediaMode, string][]
-                  ).map(([modeKey, label]) => (
-                    <button
-                      type="button"
-                      key={modeKey}
-                      role="menuitemradio"
-                      aria-checked={mediaPolicy.mode === modeKey}
-                      onClick={() => {
-                        updateMediaMode(modeKey);
-                        setMoreMenuOpen(false);
-                      }}
-                    >
-                      <span>{label}</span>
-                      {mediaPolicy.mode === modeKey && <Check size={14} />}
-                    </button>
-                  ))}
-
-                  <hr />
-                  {onRemoveFromAlbum && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void onRemoveFromAlbum();
-                      }}
-                    >
-                      从当前相片集移除
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onOpenSplitHistory();
-                    }}
-                  >
-                    <History size={14} />
-                    <span>查看分离与整理记录</span>
-                  </button>
-                </div>
-              )}
-            </MotionPresence>
-          </div>
-
-          <RoundIconButton
-            className="mobile-viewer-info"
-            title="信息与原始资源面版（I）"
-            active={infoOpen}
-            onClick={() => setInfoOpen((v) => !v)}
-          >
-            <Info size={18} />
-          </RoundIconButton>
-        </div>
-      </header>
-
-      {/* Unsaved Rotation Banner */}
-      <CollapsibleRegion open={hasRotationChange && !coverPickerOpen} className="lightbox-bar-reveal">
-        <MotionPresence present={hasRotationChange && !coverPickerOpen} variant="panel" exitMs={220}>
-          {hasRotationChange && !coverPickerOpen && (
-            <div className="lightbox-action-bar" role="region" aria-label="保存旋转方向">
-              <span>
-                已旋转{" "}
-                {normalizeQuarterAngle((effectiveAsset.rotation || 0) + rotationDelta)}°
-                （无损浏览方向标记，不重编码原件）
-              </span>
-              <div className="action-bar-buttons">
-                <ActionButton
-                  disabled={savingRotation}
-                  onClick={() => setRotationDelta(0)}
-                >
-                  取消
-                </ActionButton>
-                <ActionButton
-                  variant="primary"
-                  disabled={savingRotation}
-                  onClick={() => void saveRotationDecision()}
-                >
-                  {savingRotation ? "正在保存…" : "保存方向"}
-                </ActionButton>
-              </div>
-            </div>
-          )}
-        </MotionPresence>
-      </CollapsibleRegion>
-
-      {/* Cover Frame Editor Bar */}
-      <CollapsibleRegion open={coverPickerOpen} className="lightbox-bar-reveal">
-        <MotionPresence present={coverPickerOpen} variant="panel" exitMs={220}>
-          {coverPickerOpen && (
-            <div className="lightbox-cover-editor" role="region" aria-label="选择封面帧">
-              <div className="cover-editor-head">
-                <div className="cover-editor-status">
-                  <Film size={16} />
-                  <strong>
-                    {effectiveAsset.kind === "live"
-                      ? "选择实况照片主画面"
-                      : "选择视频封面帧"}
-                  </strong>
-                  <small>
-                    当前时刻 {frameState.time.toFixed(2)} 秒 · 可用 , / . 键逐帧微调
-                  </small>
-                </div>
-                <div className="cover-editor-actions">
-                  {effectiveAsset.cover && (
-                    <ActionButton
-                      disabled={savingCover}
-                      onClick={() => void commitCoverDecision(null)}
-                    >
-                      还原默认
-                    </ActionButton>
-                  )}
-                  <ActionButton
-                    disabled={savingCover}
-                    onClick={() => setCoverPickerOpen(false)}
-                  >
-                    取消
-                  </ActionButton>
-                  <ActionButton
-                    variant="primary"
-                    disabled={savingCover || !frameState.duration}
-                    onClick={() => void commitCoverDecision(frameState.time)}
-                  >
-                    {savingCover
-                      ? "正在生成封面…"
-                      : effectiveAsset.kind === "live"
-                        ? "设为主画面"
-                        : "设为封面"}
-                  </ActionButton>
-                </div>
-              </div>
-              <FrameTimelineStrip
-                key={`${effectiveAsset.primary}:${effectiveAsset.motion || ""}`}
-                asset={effectiveAsset}
-                time={frameState.time}
-                duration={frameState.duration}
-                locked={savingCover}
-                stripState={stripState}
-                onSeek={(t) => {
-                  const video = stageRef.current?.querySelector("video");
-                  if (video) {
-                    video.pause();
-                    video.currentTime = t;
-                  }
-                }}
-              />
-            </div>
-          )}
-        </MotionPresence>
-      </CollapsibleRegion>
-
-      {/* Main Stage + Optional Inspector Drawer */}
       <div className="lightbox-workspace">
         <div
           ref={stageRef}
@@ -1265,7 +980,9 @@ export function LightboxStudio({
                 diagnosticsOpen={playbackDiagnosticsOpen}
                 onCloseDiagnostics={() => setPlaybackDiagnosticsOpen(false)}
                 chromeHidden={chromeHidden}
-                onToggleChrome={() => { if (!chromePinned) setChromeHidden((v) => !v); }}
+                onToggleChrome={() => {
+                  if (!chromePinned) setChromeHidden((v) => !v);
+                }}
                 onActivity={revealChrome}
                 onControlsHoverChange={setPlayerControlsHovered}
                 onPlaybackChange={setVideoPlaying}
@@ -1296,9 +1013,12 @@ export function LightboxStudio({
               />
             )}
 
-            {/* Extracted high-res cover preview overlay when paused in frame picker */}
             {coverPickerOpen && frameState.ready && frameState.duration > 0 && (
-              <ExactCoverPreview asset={effectiveAsset} time={frameState.time} strip={stripState.strip} />
+              <ExactCoverPreview
+                asset={effectiveAsset}
+                time={frameState.time}
+                strip={stripState.strip}
+              />
             )}
           </div>
 
@@ -1317,417 +1037,64 @@ export function LightboxStudio({
           )}
         </div>
 
-        {/* Right-Side Inspector Drawer */}
-        <div className="inspector-reveal" data-open={infoOpen} aria-hidden={!infoOpen} inert={!infoOpen}>
-          <div className="inspector-reveal-inner">
-            <MotionPresence present={infoOpen} variant="panel" exitMs={220}>
-              {infoOpen && (
-                <aside className="lightbox-inspector" aria-label="照片详情与资源管理">
-                  <header className="inspector-header">
-                    <div
-                      className="inspector-tabs motion-tabs"
-                      role="tablist"
-                      ref={inspectorTabs.ref}
-                      style={inspectorTabs.style}
-                    >
-                      {(
-                        [
-                          ["overview", "概览"],
-                          ["versions", `原件 (${files.length || asset.variants})`],
-                          ...(matchedEdits.length ? [["edits", "编辑记录"]] : []),
-                          ["raw", "EXIF"],
-                        ] as ["overview" | "versions" | "edits" | "raw", string][]
-                      ).map(([tabId, label]) => (
-                        <button
-                          type="button"
-                          role="tab"
-                          key={tabId}
-                          aria-selected={infoTab === tabId}
-                          className={infoTab === tabId ? "active" : ""}
-                          onClick={() => setInfoTab(tabId)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    <RoundIconButton title="收起详情面板" onClick={() => setInfoOpen(false)}>
-                      <X size={17} />
-                    </RoundIconButton>
-                  </header>
-
-                  <div className="inspector-body" key={infoTab}>
-                    {detailLoading && !detail && (
-                      <div className="loading-inline">
-                        <LoaderCircle size={18} className="spin" />
-                        <span>正在读取原件与元数据…</span>
-                      </div>
-                    )}
-
-                    {infoTab === "overview" && (
-                      <div className="inspector-section-list">
-                        <section className="inspector-card">
-                          <h4>基本属性</h4>
-                          <dl className="inspector-kv">
-                            <div>
-                              <dt>
-                                <Clock size={14} /> 拍摄时间
-                              </dt>
-                              <dd>
-                                {formatHumanDate(effectiveAsset.capturedAt, true)}{" "}
-                                {new Date(effectiveAsset.capturedAt).toLocaleTimeString("zh-CN")}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>尺寸与体积</dt>
-                              <dd>
-                                {dims.width} × {dims.height} ·{" "}
-                                {((dims.width * dims.height) / 1_000_000).toFixed(1)} MP ·{" "}
-                                {formatByteSize(effectiveAsset.size)}
-                              </dd>
-                            </div>
-                            {effectiveAsset.grouping && (
-                              <div>
-                                <dt>
-                                  <Layers3 size={14} /> 版本组织
-                                </dt>
-                                <dd>
-                                  {effectiveAsset.grouping === "manual"
-                                    ? `手动归并（共 ${effectiveAsset.variants} 份原件）`
-                                    : `自动组合（${effectiveAsset.imageVersions} 个照片版本，共 ${effectiveAsset.variants} 份原件）`}
-                                </dd>
-                              </div>
-                            )}
-                            {gpsText && (
-                              <div>
-                                <dt>
-                                  <MapPin size={14} /> 地理位置
-                                </dt>
-                                <dd>{gpsText}</dd>
-                              </div>
-                            )}
-                          </dl>
-                        </section>
-
-                        {(cameraText || lensText || focalText || apertureText || shutterText || isoText) && (
-                          <section className="inspector-card">
-                            <h4>
-                              <Camera size={14} /> 拍摄设备与曝光
-                            </h4>
-                            <div className="camera-badges">
-                              {cameraText && <span className="equip-pill">{cameraText}</span>}
-                              {lensText && <span className="equip-pill">{lensText}</span>}
-                            </div>
-                            <div className="exposure-grid">
-                              {focalText && (
-                                <div>
-                                  <small>焦距</small>
-                                  <strong>{focalText}</strong>
-                                </div>
-                              )}
-                              {apertureText && (
-                                <div>
-                                  <small>光圈</small>
-                                  <strong>ƒ/{apertureText.replace(/^f\//i, "")}</strong>
-                                </div>
-                              )}
-                              {shutterText && (
-                                <div>
-                                  <small>快门</small>
-                                  <strong>{shutterText}s</strong>
-                                </div>
-                              )}
-                              {isoText && (
-                                <div>
-                                  <small>ISO</small>
-                                  <strong>{isoText}</strong>
-                                </div>
-                              )}
-                            </div>
-                          </section>
-                        )}
-                      </div>
-                    )}
-
-                    {infoTab === "versions" && (
-                      <div className="inspector-section-list">
-                        {files.map((file) => {
-                          const isPrimary = file.hash === (detail?.asset.primary || asset.primary);
-                          const isCurrent = file.hash === effectiveAsset.primary;
-                          const isImg = file.mime.startsWith("image/");
-                          const isVid = file.mime.startsWith("video/");
-                          return (
-                            <article
-                              key={file.hash}
-                              className={`resource-item-card ${isCurrent ? "is-viewing" : ""}`}
-                            >
-                              <div className="resource-item-head">
-                                <div>
-                                  <span className="resource-role-badge">
-                                    {describeOriginalRole(file)}
-                                  </span>
-                                  {isPrimary && (
-                                    <span className="resource-primary-badge">
-                                      <Star size={11} /> 主版本
-                                    </span>
-                                  )}
-                                </div>
-                                <small className="mono-hash">{file.hash.slice(0, 10)}</small>
-                              </div>
-                              <strong className="resource-filename">{file.name}</strong>
-                              <small className="resource-specs">
-                                {file.width > 0 && file.height > 0
-                                  ? `${file.width} × ${file.height} · `
-                                  : ""}
-                                {formatByteSize(file.size)} · {file.mime}
-                              </small>
-
-                              <div className="resource-actions">
-                                {isImg && !isCurrent && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setNavDir("fade");
-                                      setPlayingVideoFile(null);
-                                      setSelectedHash(file.hash);
-                                    }}
-                                  >
-                                    预览此版本
-                                  </button>
-                                )}
-                                {isVid && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setNavDir("fade");
-                                      setPlayingVideoFile((prev) =>
-                                        prev?.hash === file.hash ? null : file,
-                                      );
-                                    }}
-                                  >
-                                    <Play size={12} />
-                                    <span>
-                                      {playingVideoFile?.hash === file.hash
-                                        ? "返回照片"
-                                        : "播放视频"}
-                                    </span>
-                                  </button>
-                                )}
-                                {isImg && !isPrimary && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isLocked}
-                                      onClick={() => void setAsPrimaryVersion(file.hash)}
-                                    >
-                                      设为主版本
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onOpenCompare(
-                                          primaryAssetView,
-                                          projectVersionAsAsset(
-                                            detail?.asset || asset,
-                                            file,
-                                            files,
-                                          ),
-                                        )
-                                      }
-                                    >
-                                      <Columns2 size={12} />
-                                      <span>对比主版本</span>
-                                    </button>
-                                  </>
-                                )}
-                                {files.length > 1 && (
-                                  <button
-                                    type="button"
-                                    disabled={isLocked}
-                                    onClick={() => void splitVersionOut(file.hash)}
-                                  >
-                                    <Scissors size={12} />
-                                    <span>分离为独立项</span>
-                                  </button>
-                                )}
-                                <a
-                                  href={buildMediaUrl(file.hash, "original")}
-                                  download={file.name}
-                                >
-                                  下载原件
-                                </a>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {infoTab === "edits" && (
-                      <div className="inspector-section-list">
-                        {matchedEdits.map((rec: NativeEditRecord) => {
-                          const summaryRows = summarizeNativeAdjustments(rec);
-                          return (
-                            <section key={rec.hash} className="inspector-card">
-                              <div className="edit-record-header">
-                                <strong>
-                                  <Sparkles size={14} /> {describeEditorSource(rec.editor)}
-                                </strong>
-                                {rec.timestamp && (
-                                  <small>{formatHumanDate(rec.timestamp, true)}</small>
-                                )}
-                              </div>
-                              <small className="edit-format-tag">
-                                格式 {rec.format || "Apple Adjustment"} · 版本{" "}
-                                {rec.version || "1.0"}
-                              </small>
-                              {rec.state === "parsed" && summaryRows.length > 0 ? (
-                                <dl className="inspector-kv">
-                                  {summaryRows.map((row, idx) => (
-                                    <div key={idx}>
-                                      <dt>{row.label}</dt>
-                                      <dd>{row.value}</dd>
-                                    </div>
-                                  ))}
-                                </dl>
-                              ) : (
-                                <p className="inspector-note">
-                                  {rec.state === "unsupported"
-                                    ? "此原生编辑记录使用私有二进制格式，已完整保留原件供下载。"
-                                    : "未包含可识别的启用项。"}
-                                </p>
-                              )}
-                            </section>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {infoTab === "raw" && (
-                      <div className="inspector-raw-meta">
-                        <input
-                          type="search"
-                          placeholder="筛选 EXIF / QuickTime 标签…"
-                          value={metaFilter}
-                          onChange={(e) => setMetaFilter(e.target.value)}
-                        />
-                        <dl className="raw-meta-list">
-                          {filteredMetaEntries.map(([k, v]) => (
-                            <div key={k}>
-                              <dt>{k}</dt>
-                              <dd>{typeof v === "object" ? JSON.stringify(v) : String(v)}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </div>
-                    )}
-                  </div>
-                </aside>
-              )}
-            </MotionPresence>
-          </div>
-        </div>
+        <LightboxInspector
+          infoOpen={infoOpen}
+          compact={compact}
+          infoTab={infoTab}
+          onChangeTab={setInfoTab}
+          onClose={() => setInfoOpen(false)}
+          asset={asset}
+          effectiveAsset={effectiveAsset}
+          detail={detail}
+          detailLoading={detailLoading}
+          dims={dims}
+          assetAlbums={assetAlbums}
+          files={files}
+          matchedEdits={matchedEdits}
+          combinedMeta={combinedMeta}
+          playingVideoFile={playingVideoFile}
+          primaryAssetView={primaryAssetView}
+          isLocked={isLocked}
+          onLocateAlbum={(albumId) => void locateAsset(albumId)}
+          onSelectVersion={(hash) => {
+            setNavDir("fade");
+            setPlayingVideoFile(null);
+            setSelectedHash(hash);
+          }}
+          onToggleVideoFile={(file) => {
+            setNavDir("fade");
+            setPlayingVideoFile((prev) => (prev?.hash === file.hash ? null : file));
+          }}
+          onSetAsPrimary={(hash) => void setAsPrimaryVersion(hash)}
+          onOpenCompare={onOpenCompare}
+          onSplitVersionOut={(hash) => void splitVersionOut(hash)}
+          onNotify={onNotify}
+        />
       </div>
 
-      {/* Bottom Version Strip & Nearby Filmstrip */}
-      <CollapsibleRegion open={!coverPickerOpen} className="lightbox-bar-reveal lightbox-footer-reveal">
-        <footer className="lightbox-bottom-bar">
-          {versionSelectableFiles.length > 1 && (
-            <div
-              className="version-selector-strip motion-tabs"
-              role="group"
-              aria-label="照片版本切换"
-              ref={versionTabs.ref}
-              style={versionTabs.style}
-            >
-              {versionSelectableFiles.map((file) => {
-                const active = file.hash === effectiveAsset.primary && !playingVideoFile;
-                const isPrimary = file.hash === (detail?.asset.primary || asset.primary);
-                return (
-                  <button
-                    type="button"
-                    key={file.hash}
-                    className={`version-pill ${active ? "is-active" : ""}`}
-                    onClick={() => {
-                      setNavDir("fade");
-                      setPlayingVideoFile(null);
-                      setSelectedHash(file.hash);
-                    }}
-                  >
-                    <img
-                      src={buildMediaUrl(
-                        file.hash,
-                        "thumb",
-                        file.rotation,
-                        file.cover?.revision,
-                      )}
-                      alt=""
-                    />
-                    <span>
-                      {describeOriginalRole(file)}
-                      {isPrimary ? " · 主" : ""}
-                    </span>
-                  </button>
-                );
-              })}
-              {effectiveAsset.primary !== (detail?.asset.primary || asset.primary) && (
-                <div className="version-quick-actions">
-                  <button
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() => void setAsPrimaryVersion(effectiveAsset.primary)}
-                  >
-                    设为主版本
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCompare(primaryAssetView, effectiveAsset)}
-                  >
-                    对比主版本
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {positionIndex >= 0 && neighbors.length > 1 && (
-            <div className="filmstrip-rail" role="navigation" aria-label="相邻照片快速跳转">
-              {neighbors
-                .slice(
-                  Math.max(0, positionIndex - 9),
-                  Math.min(neighbors.length, positionIndex + 10),
-                )
-                .map((item) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    className={`filmstrip-thumb ${item.id === asset.id ? "is-current" : ""}`}
-                    aria-label={item.name}
-                    onClick={() => {
-                      const targetIdx = neighbors.findIndex((x) => x.id === item.id);
-                      if (targetIdx >= 0 && positionIndex >= 0 && targetIdx !== positionIndex) {
-                        setNavDir(targetIdx > positionIndex ? "next" : "prev");
-                      } else {
-                        setNavDir("fade");
-                      }
-                      onSelectAsset(item);
-                    }}
-                  >
-                    <img
-                      src={buildMediaUrl(
-                        item.primary,
-                        "thumb",
-                        item.rotation,
-                        item.cover?.revision,
-                      )}
-                      alt=""
-                      loading="lazy"
-                    />
-                  </button>
-                ))}
-            </div>
-          )}
-        </footer>
-      </CollapsibleRegion>
+      <LightboxBottomBar
+        asset={asset}
+        effectiveAsset={effectiveAsset}
+        primaryAssetHash={detail?.asset.primary || asset.primary}
+        primaryAssetView={primaryAssetView}
+        versionSelectableFiles={versionSelectableFiles}
+        playingVideoFile={playingVideoFile}
+        neighbors={neighbors}
+        positionIndex={positionIndex}
+        coverPickerOpen={coverPickerOpen}
+        isLocked={isLocked}
+        onSelectVersion={(hash) => {
+          setNavDir("fade");
+          setPlayingVideoFile(null);
+          setSelectedHash(hash);
+        }}
+        onSetAsPrimary={(hash) => void setAsPrimaryVersion(hash)}
+        onOpenCompare={onOpenCompare}
+        onSelectNeighbor={(item, dir) => {
+          setNavDir(dir);
+          onSelectAsset(item);
+        }}
+      />
     </div>
   );
 }

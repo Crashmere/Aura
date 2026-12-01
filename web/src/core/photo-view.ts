@@ -47,7 +47,7 @@ export function usePageScrollLock(enabled = true) {
   }, [enabled]);
 }
 
-const compactQuery = window.matchMedia("(max-width: 900px), (pointer: coarse)");
+const compactQuery = window.matchMedia("(max-width: 900px)");
 export function useCompactViewer() {
   return useSyncExternalStore(callback => {
     compactQuery.addEventListener("change", callback);

@@ -105,45 +105,10 @@
 }
 
 @media (max-width: 900px) {
-  .lightbox-topbar {
-    position: relative;
-    flex-wrap: wrap;
-    flex-shrink: 0;
-    gap: 8px;
-    padding: 10px 12px;
-  }
-
-  .lightbox-title-group {
-    flex: 1 0 100%;
-    width: 100%;
-    gap: 8px;
-  }
-
-  .lightbox-title-group > .icon-btn {
-    flex-shrink: 0;
-  }
-
-  .lightbox-title-text {
-    flex: 1;
-  }
-
   .lightbox-title-text strong,
   .lightbox-title-text small {
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .lightbox-toolbar {
-    flex: 1 0 100%;
-    min-width: 0;
-    width: 100%;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
-  .lightbox-toolbar > * {
-    flex-shrink: 0;
     white-space: nowrap;
   }
 
@@ -173,12 +138,6 @@
     height: auto;
     overflow: hidden;
     transform: translateY(12px);
-  }
-
-  .inspector-reveal .lightbox-inspector {
-    height: auto;
-    min-height: 0;
-    max-height: 46vh;
   }
 }
 

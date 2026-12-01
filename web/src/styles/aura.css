@@ -287,35 +287,53 @@
   bottom: 16px;
   max-width: 780px;
   margin: 0 auto;
-  padding: 10px 14px;
+  padding: 9px 14px;
   border-radius: var(--radius-md);
   background: rgba(20, 20, 18, 0.82);
   backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 10px;
   z-index: 4;
   transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
 }
 
 .player-diagnostics {
   position: absolute;
-  top: calc(84px + env(safe-area-inset-top));
-  left: 12px;
-  right: 12px;
-  z-index: 4;
-  max-height: calc(100dvh - 200px - env(safe-area-inset-top));
+  top: 14px;
+  right: 14px;
+  left: auto;
+  width: min(440px, calc(100% - 24px));
+  z-index: 6;
+  max-height: min(55vh, 420px);
   overflow: auto;
   padding: 12px;
   border-radius: var(--radius-md);
   background: rgba(20, 20, 18, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--shadow-lg);
   color: #fff;
   user-select: text;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.player-diagnostics-actions { display: flex; align-items: center; gap: 12px; }
-.player-diagnostics-actions strong { margin-right: auto; }
-.player-diagnostics-actions button { min-height: 44px; color: inherit; }
-.player-diagnostics pre { font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.player-diagnostics-actions { display: flex; align-items: center; gap: 8px; }
+.player-diagnostics-actions strong { margin-right: auto; font-size: 13px; }
+.player-diagnostics-actions small { color: rgba(255, 255, 255, 0.65); font-size: 11.5px; }
+.player-diagnostics-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  font-size: 12px;
+}
+.player-diagnostics-actions button:hover { background: rgba(255, 255, 255, 0.18); }
+.player-diagnostics pre { margin: 0; font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-buttons [data-player-compatibility][hidden] { display: none; }
 
 .player-seek-row {
@@ -634,6 +652,86 @@
   word-break: break-word;
 }
 
+.inspector-filename {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.inspector-album-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.inspector-album-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f5f5f2;
+  font-size: 11.5px;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.inspector-album-pill:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.inspector-gps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspector-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 11px;
+  transition: background 0.15s ease;
+}
+
+.inspector-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.edit-record-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.edit-record-header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.edit-record-header small,
+.edit-format-tag {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.inspector-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.68);
+}
+
 .camera-badges {
   display: flex;
   flex-wrap: wrap;
@@ -772,12 +870,12 @@
 
 /* Bottom Bar: Version Strip & Filmstrip */
 .lightbox-bottom-bar {
-  padding: 8px 16px;
+  padding: 6px 14px;
   background: rgba(18, 18, 16, 0.88);
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   transition: opacity 0.24s var(--ease-out), transform 0.24s var(--ease-out);
 }
 
@@ -1046,14 +1144,6 @@
 
   .lightbox-workspace {
     flex-direction: column;
-  }
-
-  .lightbox-inspector {
-    width: 100%;
-    max-height: 46vh;
-    border-left: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    animation: aura-dock-pop 0.24s var(--ease-spring);
   }
 }
 

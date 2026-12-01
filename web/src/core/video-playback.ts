@@ -447,7 +447,7 @@ export class VideoPlayback {
     return this.useCompatibility();
   }
 
-  useCompatibility(resume = false): boolean {
+  useCompatibility(resume = false, silent = false): boolean {
     if (resume && (this.mode === "source" || this.mode === "switching")) {
       this.wantsPlayback = true;
       this.suspended = false;
@@ -457,10 +457,10 @@ export class VideoPlayback {
     this.failedSourceUrl = this.descriptor.source?.url;
     this.targetTime = this.video.currentTime || this.targetTime;
     this.rate = this.video.playbackRate;
-    this.switching = true;
+    this.switching = !silent;
     this.recordEvent("request-compatibility");
     this.mode = "switching";
-    this.callbacks.onSwitch(this.targetTime);
+    if (!silent) this.callbacks.onSwitch(this.targetTime);
     this.resetMedia();
     void this.bindStream()
       .then(() => {
@@ -468,7 +468,9 @@ export class VideoPlayback {
         this.ready = true;
         this.callbacks.onReady(true);
         if (this.suspended) return;
-        this.startLoading();
+        if (!silent || this.wantsPlayback) {
+          this.startLoading();
+        }
         if (this.wantsPlayback) {
           void this.playMedia().catch((error: DOMException) => {
             if (this.disposed || error.name === "AbortError") return;
@@ -522,7 +524,11 @@ export class VideoPlayback {
     if (this.disposed) return;
     // A supported container can silently play only audio when its video codec is unavailable.
     if (this.mode === "source" && this.video.videoWidth === 0) {
-      this.handleMediaError();
+      if (!this.wantsPlayback && !this.loaded) {
+        this.useCompatibility(false, true);
+      } else {
+        this.handleMediaError();
+      }
       return;
     }
     this.video.playbackRate = this.rate;
