@@ -844,6 +844,7 @@
   .aura-main,
   .aura-shell.is-sidebar-collapsed .aura-main {
     margin-left: 0;
+    transition: none;
   }
 
   .aura-sidebar,

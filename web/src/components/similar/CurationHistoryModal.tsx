@@ -25,6 +25,7 @@ export function CurationHistoryModal({
   onComparePair,
   onNotify,
   covered = false,
+  elevated = false,
 }: {
   initialKind: CurationHistoryType;
   onClose: () => void;
@@ -33,6 +34,7 @@ export function CurationHistoryModal({
   onComparePair: (left: CatalogAsset, right: CatalogAsset) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   covered?: boolean;
+  elevated?: boolean;
 }) {
   const [kind, setKind] = useState<CurationHistoryType>(initialKind);
   const [pageData, setPageData] = useState<CurationHistoryPage>({
@@ -168,7 +170,7 @@ export function CurationHistoryModal({
   return (
     <CurrentAlbumContext value="">
       <div
-        className="modal-scrim review-history-scrim"
+        className={`modal-scrim review-history-scrim ${elevated ? "is-elevated" : ""}`}
         onClick={() => {
           if (!restoringId) onClose();
         }}

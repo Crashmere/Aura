@@ -190,4 +190,34 @@
   .picker-search-box input { font-size: 16px; }
   .picker-filter-pill { height: 36px; padding: 0 12px; }
   .picker-day-select { min-height: 36px; padding: 4px 10px; }
+
+  /* Category 5: Purge Banner, Purge Modal & Curation History Mobile Adaptation */
+  .purge-status-banner { margin: 8px 12px 0; }
+  .purge-status-row { flex-wrap: wrap; padding: 10px 12px; }
+  .purge-status-actions { width: 100%; justify-content: flex-end; }
+  .purge-status-actions .btn,
+  .purge-status-actions .icon-btn { min-height: 44px; }
+  .purge-status-actions .icon-btn { min-width: 44px; }
+
+  .purge-scrim,
+  .review-history-scrim { align-items: flex-end; padding: 0; }
+  .purge-modal,
+  .review-history-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: 20px 20px 0 0;
+    animation: mobile-sheet-in 0.2s var(--ease-out);
+  }
+  .purge-modal .modal-header,
+  .review-history-modal .modal-header { padding: 10px 12px 10px 18px; }
+  .purge-modal .modal-header .icon-btn,
+  .review-history-modal .modal-header .icon-btn,
+  .purge-modal .btn,
+  .review-history-modal .btn { min-height: 44px; }
+  .purge-modal .modal-header .icon-btn,
+  .review-history-modal .modal-header .icon-btn { min-width: 44px; }
+  .purge-modal .modal-footer { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .purge-summary-strip { gap: 6px; }
+  .review-history-tabs button { min-height: 40px; }
 }

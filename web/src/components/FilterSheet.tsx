@@ -292,14 +292,20 @@ export function FilterSheet({
   const [equipLoading, setEquipLoading] = useState(true);
   const [retrySeq, setRetrySeq] = useState(0);
 
+  const hideKind = view === "videos" || view === "live";
+  const hideAlbumState = isAlbumDetail;
+  const hideVersions = view === "automatic";
+  const hideGrouping = view === "automatic" || view === "merged";
+  const hideSimilarity = view === "trash";
+
   const countVersionsSection = (d: LibraryFilterDraft) =>
     [
-      d.versions,
-      d.grouping,
-      d.dhashState,
-      d.dinoState,
-      d.minDHashCount || d.maxDHashCount ? "1" : "",
-      d.minDINOCount || d.maxDINOCount ? "1" : "",
+      hideVersions ? "" : d.versions,
+      hideGrouping ? "" : d.grouping,
+      hideSimilarity ? "" : d.dhashState,
+      hideSimilarity ? "" : d.dinoState,
+      !hideSimilarity && (d.minDHashCount || d.maxDHashCount) ? "1" : "",
+      !hideSimilarity && (d.minDINOCount || d.maxDINOCount) ? "1" : "",
     ].filter(Boolean).length;
 
   const countSpecsSection = (d: LibraryFilterDraft) =>
@@ -523,8 +529,6 @@ export function FilterSheet({
 
   const versionsActiveCount = countVersionsSection(draft);
   const specsActiveCount = countSpecsSection(draft);
-  const hideKind = view === "videos" || view === "live";
-  const hideAlbumState = isAlbumDetail;
 
   const draftFilterCount =
     [
@@ -563,6 +567,16 @@ export function FilterSheet({
             e.preventDefault();
             if (!hasInvalidBounds && !invalidCounts && isPresent) {
               const applied = { ...draft };
+              if (hideVersions) applied.versions = "";
+              if (hideGrouping) applied.grouping = "";
+              if (hideSimilarity) {
+                applied.dhashState = "";
+                applied.dinoState = "";
+                applied.minDHashCount = "";
+                applied.maxDHashCount = "";
+                applied.minDINOCount = "";
+                applied.maxDINOCount = "";
+              }
               for (const key of ["minDHashCount", "maxDHashCount", "minDINOCount", "maxDINOCount"] as const) {
                 if (applied[key]) applied[key] = String(Number(applied[key]));
               }
@@ -665,7 +679,7 @@ export function FilterSheet({
               >
                 <span className="filter-collapse-title">
                   <Layers3 size={15} />
-                  <span>版本与相似度</span>
+                  <span>{hideSimilarity ? "版本与组合" : "版本与相似度"}</span>
                   {versionsActiveCount > 0 && (
                     <small className="filter-section-badge">{versionsActiveCount}</small>
                   )}
@@ -675,14 +689,20 @@ export function FilterSheet({
               <CollapsibleRegion open={versionsOpen}>
                 <div className="filter-collapse-body">
                   <div className="filter-fields">
-                    {renderEnumField("versions", "照片版本")}
-                    {renderEnumField("grouping", "组合方式")}
-                    {renderEnumField("dhashState", "近似版本判定")}
-                    {renderEnumField("dinoState", "内容相似判定")}
-                    {renderNumericRange("minDHashCount", "maxDHashCount", "近似版本数量", "项", 1, 1)}
-                    {renderNumericRange("minDINOCount", "maxDINOCount", "内容相似数量", "项", 1, 1)}
+                    {!hideVersions && renderEnumField("versions", "照片版本")}
+                    {!hideGrouping && renderEnumField("grouping", "组合方式")}
+                    {!hideSimilarity && (
+                      <>
+                        {renderEnumField("dhashState", "近似版本判定")}
+                        {renderEnumField("dinoState", "内容相似判定")}
+                        {renderNumericRange("minDHashCount", "maxDHashCount", "近似版本数量", "项", 1, 1)}
+                        {renderNumericRange("minDINOCount", "maxDINOCount", "内容相似数量", "项", 1, 1)}
+                      </>
+                    )}
                   </div>
-                  <p className="filter-field-note">数量按整个照片库的当前相似结果统计，已忽略和最近删除的项目不计入。</p>
+                  {!hideSimilarity && (
+                    <p className="filter-field-note">数量按整个照片库的当前相似结果统计，已忽略和最近删除的项目不计入。</p>
+                  )}
                 </div>
               </CollapsibleRegion>
             </section>

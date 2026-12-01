@@ -711,7 +711,9 @@ article.task-row:hover {
   max-width: 720px;
 }
 
-.album-scrim {
+.album-scrim,
+.purge-scrim,
+.review-history-scrim.is-elevated {
   z-index: var(--z-modal-top);
 }
 

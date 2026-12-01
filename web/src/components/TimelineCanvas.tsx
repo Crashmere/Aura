@@ -831,12 +831,15 @@ export function PhotoTile({
 
           {(asset.imageVersions > 1 || asset.grouping === "manual") && !asset.deletionPending && (
             <span
-              className="photo-versions"
+              className={`photo-versions ${asset.grouping === "manual" ? "is-manual" : "is-auto"}`}
               title={asset.grouping === "manual" ? `手动归并 · ${asset.variants} 份原件` : `自动组合 · ${asset.imageVersions} 个照片版本`}
             >
               <Layers3 size={12} />
-              <span>
-                {asset.grouping === "manual" ? `归并 ${asset.variants}` : `版本 ${asset.imageVersions}`}
+              <span className="photo-versions-label">
+                {asset.grouping === "manual" ? "归并" : "版本"}
+              </span>
+              <span className="photo-versions-count">
+                {asset.grouping === "manual" ? asset.variants : asset.imageVersions}
               </span>
             </span>
           )}

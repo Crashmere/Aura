@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { CheckCheck, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
-import { formatByteSize, requestJson } from "./client";
+import { AlertTriangle, CheckCheck, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
+import { buildMediaUrl, formatByteSize, requestJson } from "./client";
 import { useIsPresent } from "./motion";
 import type { CatalogAsset, PurgeRequestReceipt, PurgeTaskStatus } from "./types";
 
@@ -178,59 +178,80 @@ export function PurgeStatusBanner({
 
   return (
     <section className="purge-status-banner" aria-label="永久删除进度" aria-live="polite">
-      {tracker.operations.map((op) => (
-        <article key={op.id} className="purge-status-row">
-          <span className="purge-status-icon">
-            {op.state === "complete" ? (
-              <CheckCheck size={18} />
-            ) : (
-              <LoaderCircle className="spin" size={18} />
-            )}
-          </span>
-          <div className="purge-status-body">
-            <strong>
-              {op.state === "complete" ? "永久删除已完成" : "正在永久删除"}
-              {op.ids.length ? ` · ${op.ids.length} 项` : ""}
-            </strong>
-            <small>
-              {op.state === "complete"
-                ? "原件与对应预览已清理"
-                : op.error
-                  ? `清理尚未完成：${op.error}`
-                  : `清理在服务器继续进行${op.bytes ? ` · 原件 ${formatByteSize(op.bytes)}` : ""}`}
-            </small>
-          </div>
-          <div className="purge-status-actions">
-            {op.state === "complete" ? (
-              <button
-                type="button"
-                aria-label="关闭删除完成提示"
-                onClick={() => tracker.dismiss(op.id)}
-              >
-                <X size={16} />
-              </button>
-            ) : (
-              <>
-                {op.error && !!op.ids.length && (
+      {tracker.operations.map((op) => {
+        const statusClass =
+          op.state === "complete"
+            ? "is-complete"
+            : op.error
+              ? "is-error"
+              : "is-pending";
+        return (
+          <article key={op.id} className={`purge-status-row ${statusClass}`}>
+            <span className="purge-status-icon">
+              {op.state === "complete" ? (
+                <CheckCheck size={18} />
+              ) : op.error ? (
+                <AlertTriangle size={18} />
+              ) : (
+                <LoaderCircle className="spin" size={18} />
+              )}
+            </span>
+            <div className="purge-status-body">
+              <strong>
+                {op.state === "complete"
+                  ? "永久删除已完成"
+                  : op.error
+                    ? "永久删除清理遇到问题"
+                    : "正在永久删除"}
+                {op.ids.length ? ` · ${op.ids.length} 项` : ""}
+              </strong>
+              <small>
+                {op.state === "complete"
+                  ? "原件与对应预览已清理"
+                  : op.error
+                    ? `清理尚未完成：${op.error}`
+                    : `清理在服务器继续进行${op.bytes ? ` · 原件 ${formatByteSize(op.bytes)}` : ""}`}
+              </small>
+            </div>
+            <div className="purge-status-actions">
+              {op.state === "complete" ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="关闭删除完成提示"
+                  onClick={() => tracker.dismiss(op.id)}
+                >
+                  <X size={16} />
+                </button>
+              ) : (
+                <>
+                  {op.error && !!op.ids.length && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!tracker.retrying}
+                      onClick={() => void tracker.retry(op)}
+                    >
+                      {tracker.retrying === op.id ? "正在重试" : "重试清理"}
+                    </button>
+                  )}
                   <button
                     type="button"
+                    className="btn"
                     disabled={!!tracker.retrying}
-                    onClick={() => void tracker.retry(op)}
+                    onClick={tracker.refresh}
                   >
-                    {tracker.retrying === op.id ? "正在重试" : "重试清理"}
+                    <RefreshCw size={14} />
+                    <span>刷新状态</span>
                   </button>
-                )}
-                <button type="button" disabled={!!tracker.retrying} onClick={tracker.refresh}>
-                  <RefreshCw size={14} />
-                  刷新状态
-                </button>
-              </>
-            )}
-          </div>
-        </article>
-      ))}
+                </>
+              )}
+            </div>
+          </article>
+        );
+      })}
       {!tracker.operations.length && hasServerPending && (
-        <article className="purge-status-row">
+        <article className="purge-status-row is-pending">
           <span className="purge-status-icon">
             <LoaderCircle className="spin" size={18} />
           </span>
@@ -239,9 +260,9 @@ export function PurgeStatusBanner({
             <small>已锁定的项目暂不可恢复，清理完成后会从最近删除中移除。</small>
           </div>
           <div className="purge-status-actions">
-            <button type="button" onClick={tracker.refresh}>
+            <button type="button" className="btn" onClick={tracker.refresh}>
               <RefreshCw size={14} />
-              刷新状态
+              <span>刷新状态</span>
             </button>
           </div>
         </article>
@@ -309,6 +330,9 @@ export function ConfirmPurgeModal({
     }
   }
 
+  const totalVariants = targets.reduce((sum, item) => sum + Math.max(1, item.variants || 1), 0);
+  const totalBytes = targets.reduce((sum, item) => sum + Math.max(0, item.size || 0), 0);
+
   return (
     <div className="modal-scrim purge-scrim" onClick={safeDismiss}>
       <section
@@ -335,21 +359,46 @@ export function ConfirmPurgeModal({
         <form onSubmit={(e) => void handleSubmit(e)}>
           <div className="modal-body">
             <p className="purge-warning-line">
-              <Trash2 size={19} />
-              <span>此操作无法在 Aura 内撤销。</span>
+              <Trash2 size={18} />
+              <span>此操作无法在 Aura 内撤销，请确认无误后执行。</span>
             </p>
             <p className="purge-description">
-              会删除这些照片的全部原件、其他版本、实况视频及对应预览，不会删除设备上的 Apple
+              将彻底清理所选照片的全部原件、其他版本、实况视频及对应预览；不会删除设备上的 Apple
               照片，也不会改动已有备份。
             </p>
+            <div className="purge-summary-strip" aria-label="删除影响摘要">
+              <div>
+                <small>待删项目</small>
+                <strong>{targets.length} 项</strong>
+              </div>
+              <div>
+                <small>关联原件</small>
+                <strong>{totalVariants} 份</strong>
+              </div>
+              <div>
+                <small>预计释放</small>
+                <strong>
+                  {totalVariants > targets.length ? "至少 " : ""}
+                  {formatByteSize(totalBytes)}
+                </strong>
+              </div>
+            </div>
             <ul className="purge-target-list">
               {targets.slice(0, 4).map((item) => (
                 <li key={item.id}>
-                  <strong>{item.name}</strong>
-                  <span>{item.variants} 份资源</span>
+                  <img
+                    src={buildMediaUrl(item.primary, "thumb", item.rotation, item.cover?.revision)}
+                    alt=""
+                  />
+                  <strong title={item.name}>{item.name}</strong>
+                  <span>
+                    {Math.max(1, item.variants || 1)} 份资源 · {formatByteSize(item.size)}
+                  </span>
                 </li>
               ))}
-              {targets.length > 4 && <li>以及另外 {targets.length - 4} 项</li>}
+              {targets.length > 4 && (
+                <li className="purge-target-more">以及另外 {targets.length - 4} 项照片</li>
+              )}
             </ul>
             {errorText && (
               <div className="inline-alert" role="alert">
@@ -362,7 +411,7 @@ export function ConfirmPurgeModal({
               取消
             </button>
             <button type="submit" className="btn btn-danger" disabled={submitting}>
-              {submitting ? "正在确认删除" : "确认永久删除"}
+              {submitting ? "正在确认删除…" : "确认永久删除"}
             </button>
           </footer>
         </form>

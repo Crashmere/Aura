@@ -85,7 +85,7 @@ export function SelectionActionDock({
 
           <div className="dock-buttons">
             <div className="dock-secondary-actions">
-              {selectedCount === 2 && (
+              {!isTrash && selectedCount === 2 && (
                 <>
                   <ActionButton
                     className="dock-btn-ghost"

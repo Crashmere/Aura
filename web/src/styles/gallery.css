@@ -543,6 +543,11 @@
   left: 6px;
 }
 
+.photo-versions.is-manual {
+  background: rgba(146, 64, 14, 0.84);
+  color: #fef3c7;
+}
+
 .photo-deletion-pending {
   top: 6px;
   left: 6px;
@@ -552,6 +557,19 @@
 /* Dense grid suppression */
 .aura-gallery[data-gallery-dense="true"] .photo-kind span,
 .aura-gallery[data-gallery-dense="true"] .photo-versions {
+  display: none;
+}
+
+.aura-gallery[data-gallery-dense="true"][data-gallery-view="automatic"] .photo-versions,
+.aura-gallery[data-gallery-dense="true"][data-gallery-view="merged"] .photo-versions {
+  display: inline-flex;
+  padding: 1px 5px;
+  font-size: 10px;
+  gap: 3px;
+}
+
+.aura-gallery[data-gallery-dense="true"][data-gallery-view="automatic"] .photo-versions-label,
+.aura-gallery[data-gallery-dense="true"][data-gallery-view="merged"] .photo-versions-label {
   display: none;
 }
 

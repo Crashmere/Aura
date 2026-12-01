@@ -333,7 +333,10 @@ function AuraApplication() {
   const [purgeTargets, setPurgeTargets] = useState<CatalogAsset[] | null>(null);
   const [compareSession, setCompareSession] = useState<ComparisonSession | null>(null);
   const [mergePair, setMergePair] = useState<{ left: CatalogAsset; right: CatalogAsset } | null>(null);
-  const [historyKind, setHistoryKind] = useState<CurationHistoryType | null>(null);
+  const [historySession, setHistorySession] = useState<{
+    kind: CurationHistoryType;
+    overViewer: boolean;
+  } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastIdRef = useRef(0);
   const [dragHover, setDragHover] = useState(false);
@@ -553,7 +556,7 @@ function AuraApplication() {
     if (route.view !== "albums" || !route.album) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (route.asset || openAssetObj || mobileNavOpen || filterSheetOpen || uploadHubTab || albumModal || purgeTargets || compareSession || mergePair || historyKind) return;
+      if (route.asset || openAssetObj || mobileNavOpen || filterSheetOpen || uploadHubTab || albumModal || purgeTargets || compareSession || mergePair || historySession) return;
       // Departing overlays retain their DOM during the exit animation.
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       e.preventDefault();
@@ -561,7 +564,7 @@ function AuraApplication() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [route.view, route.album, route.asset, openAssetObj, mobileNavOpen, filterSheetOpen, uploadHubTab, albumModal, purgeTargets, compareSession, mergePair, historyKind, returnToAlbums]);
+  }, [route.view, route.album, route.asset, openAssetObj, mobileNavOpen, filterSheetOpen, uploadHubTab, albumModal, purgeTargets, compareSession, mergePair, historySession, returnToAlbums]);
 
   // Debounce search box input into route.query
   useEffect(() => {
@@ -1379,7 +1382,7 @@ function AuraApplication() {
 
   const extraBatchActions = (
     <>
-      {selectedIds.size === 2 && (
+      {route.view !== "trash" && selectedIds.size === 2 && (
         <>
           <ActionButton disabled={batchBusy} onClick={() => {
             const [idA, idB] = [...selectedIds];
@@ -1435,7 +1438,7 @@ function AuraApplication() {
             <span>{similarSelecting ? `退出批量 (${similarSelectedCount})` : "批量整理"}</span>
           </ActionButton>
         )}
-        <ActionButton onClick={() => setHistoryKind("similar")}>
+        <ActionButton onClick={() => setHistorySession({ kind: "similar", overViewer: false })}>
           <History size={14} />
           <span>已确认不同</span>
         </ActionButton>
@@ -1556,11 +1559,11 @@ function AuraApplication() {
             onOpenAlbumMove={() => activeAlbumDetail && setAlbumModal({ kind: "move", albums: [activeAlbumDetail] })}
             onOpenAlbumRename={() => activeAlbumDetail && setAlbumModal({ kind: "rename", album: activeAlbumDetail })}
             onOpenAlbumDelete={() => activeAlbumDetail && setAlbumModal({ kind: "delete", album: activeAlbumDetail })}
-            onOpenSplitHistory={() => setHistoryKind("split")}
+            onOpenSplitHistory={() => setHistorySession({ kind: "split", overViewer: false })}
             onOpenUploadHub={() => setUploadHubTab("files")}
             onOpenMobileAlbumSheet={() => setAlbumActionsSheetOpen(true)}
             onToggleSimilarSelecting={() => setSimilarSelecting((v) => !v)}
-            onOpenSimilarHistory={() => setHistoryKind("similar")}
+            onOpenSimilarHistory={() => setHistorySession({ kind: "similar", overViewer: false })}
             onRefreshJobs={() => setJobsRefreshToken((n) => n + 1)}
           />
 
@@ -1663,7 +1666,7 @@ function AuraApplication() {
               onHasPairsChange={setSimilarHasPairs}
               onChangeQuery={updateSimilarQuery}
               onRetry={() => void fetchSimilarCandidates(similarQuery)}
-              onOpenHistory={() => setHistoryKind("similar")}
+              onOpenHistory={() => setHistorySession({ kind: "similar", overViewer: false })}
               onOpenAsset={(asset, group) => {
                 setViewerGroup(group);
                 setOpenAssetObj(asset);
@@ -1715,7 +1718,7 @@ function AuraApplication() {
               </div>
             )
           ) : (
-            <div {...gridPrefs.timelineProps}>
+            <div {...gridPrefs.timelineProps} data-gallery-view={route.view}>
               {loadError && (
                 <div className="inline-alert" role="alert">
                   <span>{loadError}</span>
@@ -1764,7 +1767,13 @@ function AuraApplication() {
               ) : (
                 <div className="empty-state">
                   <div className="empty-icon-ring">
-                    <Images size={30} strokeWidth={1.3} />
+                    {route.view === "trash" ? (
+                      <Trash2 size={30} strokeWidth={1.3} />
+                    ) : route.view === "automatic" || route.view === "merged" ? (
+                      <Layers3 size={30} strokeWidth={1.3} />
+                    ) : (
+                      <Images size={30} strokeWidth={1.3} />
+                    )}
                   </div>
                   <h2>
                     {hasAnyFilter
@@ -1773,7 +1782,11 @@ function AuraApplication() {
                         ? "此相片集还没有照片"
                         : route.view === "trash"
                           ? "最近删除为空"
-                          : "此处暂无照片"}
+                          : route.view === "automatic"
+                            ? "还没有自动组合的照片版本"
+                            : route.view === "merged"
+                              ? "还没有手动归并的照片"
+                              : "此处暂无照片"}
                   </h2>
                   {hasAnyFilter ? (
                     <ActionButton
@@ -1804,6 +1817,40 @@ function AuraApplication() {
                         <ActionButton onClick={() => setUploadHubTab("files")}>
                           <CloudUpload size={16} />
                           <span>导入到此相片集</span>
+                        </ActionButton>
+                      </div>
+                    </>
+                  ) : route.view === "trash" ? (
+                    <>
+                      <p>删除的照片会暂存于此，不会自动清空，在永久删除前随时可以恢复。</p>
+                      <div className="empty-state-actions">
+                        <ActionButton onClick={() => switchWorkspaceModule("all")}>
+                          <Images size={16} />
+                          <span>返回照片库</span>
+                        </ActionButton>
+                      </div>
+                    </>
+                  ) : route.view === "automatic" ? (
+                    <>
+                      <p>导入同一张照片的原始与编辑版本，或像素完全一致的原件时，会自动合并为多版本并归类于此。</p>
+                      <div className="empty-state-actions">
+                        <ActionButton onClick={() => setHistorySession({ kind: "split", overViewer: false })}>
+                          <History size={16} />
+                          <span>查看分离记录</span>
+                        </ActionButton>
+                      </div>
+                    </>
+                  ) : route.view === "merged" ? (
+                    <>
+                      <p>你可以在「相似内容」或照片库中多选两张照片手动归并，归并后的所有原件均可随时查看或分离。</p>
+                      <div className="empty-state-actions">
+                        <ActionButton variant="primary" onClick={() => switchWorkspaceModule("similar")}>
+                          <Columns2 size={16} />
+                          <span>前往相似内容</span>
+                        </ActionButton>
+                        <ActionButton onClick={() => setHistorySession({ kind: "split", overViewer: false })}>
+                          <History size={16} />
+                          <span>查看分离记录</span>
                         </ActionButton>
                       </div>
                     </>
@@ -2035,7 +2082,13 @@ function AuraApplication() {
           <LightboxStudio
             asset={openAssetObj}
             currentAlbumId={route.view === "albums" ? route.album : undefined}
-            covered={(!!similarPhoto && !similarPhoto.viewing) || !!compareSession}
+            covered={
+              (!!similarPhoto && !similarPhoto.viewing) ||
+              !!compareSession ||
+              !!purgeTargets ||
+              !!albumModal ||
+              !!historySession?.overViewer
+            }
             neighbors={viewerAssets}
             positionIndex={openAssetIndex}
             totalLoaded={viewerAssets.length}
@@ -2094,7 +2147,7 @@ function AuraApplication() {
                 allowMerge: left.id !== right.id,
               })
             }
-            onOpenSplitHistory={() => setHistoryKind("split")}
+            onOpenSplitHistory={() => setHistorySession({ kind: "split", overViewer: true })}
             onRequestPurge={(target) => setPurgeTargets([target])}
             onCatalogMutated={refreshBoundedCatalog}
             onNotify={showToast}
@@ -2135,23 +2188,32 @@ function AuraApplication() {
       </MotionPresence>
 
       {/* Curation History Modal */}
-      <MotionPresence present={!!historyKind}>
-        {historyKind && (
+      <MotionPresence present={!!historySession}>
+        {historySession && (
           <CurationHistoryModal
-            initialKind={historyKind}
-            covered={!!compareSession || !!openAssetObj}
-            onClose={() => setHistoryKind(null)}
+            initialKind={historySession.kind}
+            elevated={historySession.overViewer}
+            covered={!!compareSession || (!historySession.overViewer && !!openAssetObj)}
+            onClose={() => setHistorySession(null)}
             onCatalogMutated={refreshBoundedCatalog}
-            onOpenAsset={(item) => updateRoute((prev) => ({ ...prev, asset: item.id }), "push")}
-            onComparePair={(left, right) =>
+            onOpenAsset={(item) => {
+              if (historySession.overViewer) {
+                setHistorySession(null);
+                updateRoute((prev) => ({ ...prev, asset: item.id }), "replace");
+              } else {
+                updateRoute((prev) => ({ ...prev, asset: item.id }), "push");
+              }
+            }}
+            onComparePair={(left, right) => {
+              if (historySession.overViewer) setHistorySession(null);
               setCompareSession({
                 queue: [{ left, right }],
                 index: 0,
                 allowDismiss: false,
                 allowTrash: true,
                 allowMerge: true,
-              })
-            }
+              });
+            }}
             onNotify={showToast}
           />
         )}
