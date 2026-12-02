@@ -163,11 +163,20 @@ function PipelineJobAccordion({
                     {step.status === "processing" &&
                       typeof step.percent === "number" && (
                         <div className="task-step-progress">
-                          <progress
-                            max={100}
-                            value={step.percent}
+                          <div
+                            className="progress-track"
+                            role="progressbar"
                             aria-label={step.label}
-                          />
+                            aria-valuenow={Math.floor(step.percent)}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          >
+                            <i
+                              style={{
+                                width: `${Math.min(100, Math.max(0, step.percent))}%`,
+                              }}
+                            />
+                          </div>
                           <span>{Math.floor(step.percent)}%</span>
                         </div>
                       )}
@@ -191,13 +200,18 @@ function PipelineJobAccordion({
 
           <div className="task-row-actions">
             {job.assetId && (
-              <button type="button" onClick={() => onLocateAsset(job.assetId)}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onLocateAsset(job.assetId)}
+              >
                 查看照片
               </button>
             )}
             {job.status === "error" && (
               <button
                 type="button"
+                className="btn btn-sm"
                 disabled={retrying}
                 onClick={() => onRetryHashes([job.hash])}
               >
@@ -243,12 +257,13 @@ export function PipelineTaskCenter({
 
   const reqSeq = useRef(0);
   const refreshFn = useRef(() => {});
-  const inFlight = useRef(false);
+  const abortCtrlRef = useRef<AbortController | null>(null);
   const cursorStack = useRef<string[]>([""]);
 
   async function fetchPage(cursor = "", silent = false) {
-    if (inFlight.current) return;
-    inFlight.current = true;
+    abortCtrlRef.current?.abort();
+    const controller = new AbortController();
+    abortCtrlRef.current = controller;
     const seq = ++reqSeq.current;
     if (!silent) setLoading(true);
     setErrorMsg("");
@@ -263,24 +278,32 @@ export function PipelineTaskCenter({
       if (activeTab === "uploads") {
         const res = await requestJson<CursorPage<IncompleteUploadSession>>(
           `uploads?${params.toString()}`,
+          undefined,
+          "GET",
+          controller.signal,
         );
-        if (seq !== reqSeq.current) return;
+        if (seq !== reqSeq.current || controller.signal.aborted) return;
         setPendingUploads(res.items);
         setNextCursor(res.next);
       } else {
-        const res = await requestJson<PipelineJobPage>(`jobs?${params.toString()}`);
-        if (seq !== reqSeq.current) return;
+        const res = await requestJson<PipelineJobPage>(
+          `jobs?${params.toString()}`,
+          undefined,
+          "GET",
+          controller.signal,
+        );
+        if (seq !== reqSeq.current || controller.signal.aborted) return;
         setJobsList(res.items);
         setStatusCounts(res.counts);
         setNextCursor(res.next);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       if (seq === reqSeq.current) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       }
     } finally {
       if (seq === reqSeq.current) {
-        inFlight.current = false;
         setLoading(false);
       }
     }
@@ -291,7 +314,6 @@ export function PipelineTaskCenter({
   };
 
   useEffect(() => {
-    inFlight.current = false;
     cursorStack.current = [""];
     setPageIdx(0);
     setJobsList([]);
@@ -300,6 +322,7 @@ export function PipelineTaskCenter({
     void fetchPage();
     return () => {
       ++reqSeq.current;
+      abortCtrlRef.current?.abort();
     };
   }, [activeTab, statusFilter]);
 
@@ -319,12 +342,52 @@ export function PipelineTaskCenter({
     return () => window.removeEventListener("aura-library-changed", onChanged);
   }, []);
 
+  const hasActivePipelineWork =
+    (info?.queued ?? 0) > 0 ||
+    statusCounts.queued > 0 ||
+    statusCounts.processing > 0 ||
+    (activeTab === "uploads" && pendingUploads.length > 0);
+
   useEffect(() => {
-    const t = setInterval(() => {
-      if (!document.hidden) refreshFn.current();
-    }, 3000);
-    return () => clearInterval(t);
-  }, []);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return;
+      const delay = hasActivePipelineWork ? 3000 : 15000;
+      timer = setTimeout(() => {
+        if (!disposed && !document.hidden) {
+          refreshFn.current();
+          scheduleNext();
+        }
+      }, delay);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        refreshFn.current();
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [hasActivePipelineWork]);
 
   async function triggerBatchRetry(hashes: string[]) {
     if (retrying || !hashes.length) return;
@@ -346,24 +409,56 @@ export function PipelineTaskCenter({
     .map((j) => j.hash);
 
   const concurrency = info?.processingConcurrency;
+  const similarity = info?.similarityIndex;
+  const videoSimilarity = info?.videoSimilarityIndex;
+  const pendingDeletions = info?.pendingDeletions ?? 0;
 
   return (
     <section className="task-center">
-      {concurrency && (
+      {(concurrency || similarity || videoSimilarity || pendingDeletions > 0) && (
         <div className="pipeline-telemetry-strip">
-          <div className="telemetry-chip">
-            <Cpu size={14} />
-            <span>
-              并发工作槽 {concurrency.workers} · GPU 通道 {concurrency.gpuOperations} · CPU 通道{" "}
-              {concurrency.cpuOperations}
-            </span>
-          </div>
-          {info?.similarityIndex && (
+          {concurrency && (
             <div className="telemetry-chip">
+              <Cpu size={14} />
               <span>
-                DINO 索引：{info.similarityIndex.ready} / {info.similarityIndex.total} 已就绪
-                {info.similarityIndex.pending ? `（${info.similarityIndex.pending} 待分析）` : ""}
+                并发工作槽 {concurrency.workers} · GPU 通道 {concurrency.gpuOperations} · CPU 通道{" "}
+                {concurrency.cpuOperations}
               </span>
+            </div>
+          )}
+          {similarity && (
+            <div className="telemetry-chip">
+              <span
+                className={`telemetry-dot ${similarity.pending > 0 ? "is-active" : "is-ready"}`}
+                aria-hidden="true"
+              />
+              <span>
+                DINO 索引：{similarity.ready.toLocaleString("zh-CN")} /{" "}
+                {similarity.total.toLocaleString("zh-CN")} 已就绪
+                {similarity.pending
+                  ? `（${similarity.pending.toLocaleString("zh-CN")} 待分析）`
+                  : ""}
+              </span>
+            </div>
+          )}
+          {videoSimilarity && (
+            <div className="telemetry-chip">
+              <span
+                className={`telemetry-dot ${videoSimilarity.pending > 0 ? "is-active" : "is-ready"}`}
+                aria-hidden="true"
+              />
+              <span>
+                视频索引：{videoSimilarity.ready.toLocaleString("zh-CN")} /{" "}
+                {videoSimilarity.total.toLocaleString("zh-CN")} 已就绪
+                {videoSimilarity.pending
+                  ? `（${videoSimilarity.pending.toLocaleString("zh-CN")} 待分析）`
+                  : ""}
+              </span>
+            </div>
+          )}
+          {pendingDeletions > 0 && (
+            <div className="telemetry-chip is-warning">
+              <span>待清理文件：{pendingDeletions.toLocaleString("zh-CN")} 项</span>
             </div>
           )}
         </div>
@@ -476,32 +571,31 @@ export function PipelineTaskCenter({
                 onLocateAsset={onLocateAsset}
               />
             ))
-          : pendingUploads.map((u) => (
-              <article className="task-row" key={u.id}>
-                <span className="task-state queued">
-                  <CloudUpload size={20} />
-                </span>
-                <div className="task-description">
-                  <strong>{u.name}</strong>
-                  <small>
-                    {formatByteSize(u.offset)} / {formatByteSize(u.size)} ·{" "}
-                    {u.missing ? "原件缺失，等待补传" : "等待源文件继续上传"}
-                  </small>
-                  <div className="progress-track">
-                    <i
-                      style={{
-                        width: `${Math.min(100, (100 * u.offset) / u.size)}%`,
-                      }}
-                    />
+          : pendingUploads.map((u) => {
+              const pct = u.size > 0 ? Math.min(100, (100 * u.offset) / u.size) : 0;
+              return (
+                <article className="task-row task-row-static" key={u.id}>
+                  <span className="task-state queued">
+                    <CloudUpload size={20} />
+                  </span>
+                  <div className="task-description">
+                    <strong>{u.name}</strong>
+                    <small>
+                      {formatByteSize(u.offset)} / {formatByteSize(u.size)} ·{" "}
+                      {u.missing ? "原件缺失，等待补传" : "等待源文件继续上传"}
+                    </small>
+                    <div className="progress-track">
+                      <i style={{ width: `${pct}%` }} />
+                    </div>
                   </div>
-                </div>
-                <div className="task-row-actions">
-                  <button type="button" onClick={onOpenUploadHub}>
-                    选择源文件
-                  </button>
-                </div>
-              </article>
-            ))}
+                  <div className="task-row-actions">
+                    <button type="button" className="btn btn-sm" onClick={onOpenUploadHub}>
+                      选择源文件
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
       </div>
 
       {loading && (
@@ -514,15 +608,43 @@ export function PipelineTaskCenter({
       {!loading &&
         !errorMsg &&
         !(activeTab === "processing" ? jobsList.length : pendingUploads.length) && (
-          <div className="task-empty">
-            <CheckCheck size={28} />
-            <p>
+          <div className="empty-state task-empty-state">
+            <div className="empty-icon-ring">
+              <CheckCheck size={26} />
+            </div>
+            <h3>
               {activeTab === "uploads"
                 ? "没有未完成的上传"
                 : statusFilter === "all"
                   ? "最近 24 小时没有处理记录"
                   : `没有${STATUS_FILTER_LABELS[statusFilter]}的资源`}
+            </h3>
+            <p>
+              {activeTab === "uploads"
+                ? "所有分片上传已处理完毕，你可以继续导入新照片。"
+                : statusFilter === "all"
+                  ? "新导入的照片和视频会在这里显示处理进度与索引状态。"
+                  : "当前筛选条件下没有记录，可切换状态查看其他任务。"}
             </p>
+            <div className="empty-actions">
+              {activeTab === "processing" && statusFilter !== "all" ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setStatusFilter("all")}
+                >
+                  查看全部状态
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={onOpenUploadHub}
+                >
+                  导入照片
+                </button>
+              )}
+            </div>
           </div>
         )}
 

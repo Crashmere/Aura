@@ -220,4 +220,46 @@
   .purge-modal .modal-footer { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); }
   .purge-summary-strip { gap: 6px; }
   .review-history-tabs button { min-height: 40px; }
+
+  /* Category 6: Import Hub & Pipeline Task Center Mobile Adaptation */
+  .upload-scrim { align-items: flex-end; padding: 0; }
+  .upload-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    animation: mobile-sheet-in 0.2s var(--ease-out);
+  }
+  .upload-modal .modal-header { padding: 10px 12px 10px 18px; }
+  .upload-modal .modal-header .icon-btn { min-width: 44px; min-height: 44px; }
+  .upload-modal .modal-tabs button { min-height: 44px; }
+  .upload-modal .modal-footer {
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .upload-modal .btn,
+  .upload-modal .upload-dates button,
+  .upload-modal .upload-options button,
+  .upload-modal .processing-link,
+  .upload-modal .text-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .upload-dates input { min-height: 44px; font-size: 16px; }
+
+  .task-tabs { flex-wrap: wrap; }
+  .task-tabs button { min-height: 44px; }
+  .task-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .task-filters::-webkit-scrollbar { display: none; }
+  .task-filters button:not(.btn),
+  .task-filters .btn {
+    flex-shrink: 0;
+    min-height: 44px;
+  }
+  .task-detail { padding: 0 14px 14px 16px; }
+  .task-row-actions button { min-height: 44px; }
 }

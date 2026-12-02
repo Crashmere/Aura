@@ -416,7 +416,9 @@
 
 /* Task Center & Pipeline */
 .task-center {
-  max-width: 920px;
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -439,6 +441,29 @@
   border: 1px solid var(--border-hairline);
   font-size: 12.5px;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry-chip.is-warning {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  color: var(--text-primary);
+}
+
+.telemetry-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.telemetry-dot.is-ready {
+  background: var(--success);
+}
+
+.telemetry-dot.is-active {
+  background: var(--accent);
+  animation: aura-pulse 1.6s ease-in-out infinite;
 }
 
 .task-tabs,
@@ -631,6 +656,61 @@ article.task-row:hover {
   font-size: 12.5px;
 }
 
+.task-steps li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.task-steps li.ready .task-step-icon {
+  color: var(--success);
+}
+
+.task-steps li.processing .task-step-icon {
+  color: var(--accent);
+}
+
+.task-steps li.error .task-step-icon {
+  color: var(--danger);
+}
+
+.task-steps li.skipped .task-step-icon {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.task-step-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.task-step-progress .progress-track {
+  flex: 1;
+  margin-top: 0;
+}
+
+.task-step-progress span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-row-static {
+  cursor: default;
+}
+
 .task-steps li small {
   display: block;
   color: var(--text-muted);
@@ -648,28 +728,8 @@ article.task-row:hover {
   margin-top: 10px;
 }
 
-.task-row-actions button {
-  padding: 5px 11px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  font-size: 12px;
-  transition: background 0.15s ease, transform 0.16s var(--ease-spring);
-}
-
-.task-row-actions button:hover:not(:disabled) {
-  background: var(--bg-subtle);
-}
-
-.task-row-actions button:active:not(:disabled) {
-  transform: scale(0.95);
-}
-
-.task-empty {
-  padding: 48px 20px;
-  text-align: center;
-  color: var(--text-secondary);
-  animation: aura-view-enter 0.24s var(--ease-out);
+.task-empty-state {
+  padding: 56px 20px;
 }
 
 /* Modals, Filter Sheet, Import Hub & Purge Banner */
@@ -713,7 +773,8 @@ article.task-row:hover {
 
 .album-scrim,
 .purge-scrim,
-.review-history-scrim.is-elevated {
+.review-history-scrim.is-elevated,
+.upload-scrim {
   z-index: var(--z-modal-top);
 }
 

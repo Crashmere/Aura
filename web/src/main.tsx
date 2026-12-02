@@ -2308,6 +2308,12 @@ function AuraApplication() {
         {uploadHubTab && (
           <ImportHubModal
             activeTab={uploadHubTab}
+            compact={compact}
+            targetAlbum={
+              isAlbumDetail && activeAlbumDetail
+                ? { id: activeAlbumDetail.id, name: activeAlbumDetail.name }
+                : null
+            }
             onSelectTab={setUploadHubTab}
             onClose={closeUploadHub}
             onLocateAsset={(id) => void locateAssetInLibrary(id)}

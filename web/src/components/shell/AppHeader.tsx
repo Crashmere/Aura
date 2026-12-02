@@ -505,15 +505,25 @@ export function AppHeader({
                 </button>
               </>
             ) : view === "jobs" ? (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="刷新任务"
-                disabled={jobsBusy}
-                onClick={onRefreshJobs}
-              >
-                <RefreshCw size={18} className={jobsBusy ? "spin" : undefined} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="导入照片"
+                  onClick={() => onOpenUploadHub()}
+                >
+                  <CloudUpload size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="刷新任务"
+                  disabled={jobsBusy}
+                  onClick={onRefreshJobs}
+                >
+                  <RefreshCw size={18} className={jobsBusy ? "spin" : undefined} />
+                </button>
+              </>
             ) : view === "trash" && hasAssets ? (
               <ActionButton onClick={onToggleSelecting}>选择</ActionButton>
             ) : null}

@@ -33,7 +33,8 @@ import {
   type UploadQueueEntry,
   type UploadTaskPhase,
 } from "../core/importer";
-import { useSlidingIndicator } from "../core/motion";
+import { useIsPresent, useSlidingIndicator } from "../core/motion";
+import { usePageScrollLock } from "../core/photo-view";
 import { formatUploadRate } from "../core/upload-rate";
 import type { StoredFile } from "../core/types";
 import { ActionButton, RoundIconButton } from "./Icons";
@@ -88,12 +89,13 @@ function UploadQueueItem({
         )}
         {entry.assetId && ["done", "duplicate", "trashed"].includes(entry.state) && (
           <div className="queue-actions">
-            <button type="button" onClick={() => onLocateAsset(entry.id)}>
+            <button type="button" className="btn btn-sm" onClick={() => onLocateAsset(entry.id)}>
               定位照片
             </button>
             {entry.state === "trashed" && (
               <button
                 type="button"
+                className="btn btn-sm"
                 disabled={entry.restoring}
                 onClick={() => void restoreTrashedUploadEntry(entry.id)}
               >
@@ -115,42 +117,144 @@ function UploadQueueItem({
 
 export function ImportHubModal({
   activeTab,
+  compact = false,
+  targetAlbum = null,
   onSelectTab,
   onClose,
   onLocateAsset,
   onOpenJobsView,
 }: {
   activeTab: string;
+  compact?: boolean;
+  targetAlbum?: { id: string; name: string } | null;
   onSelectTab: (tab: string) => void;
   onClose: () => void;
   onLocateAsset: (assetId: string) => void;
   onOpenJobsView: () => void;
 }) {
-  const tabsIndicator = useSlidingIndicator(activeTab, ".active");
+  const present = useIsPresent();
+  usePageScrollLock(present);
+
+  const supportsDirectoryPicker =
+    typeof window !== "undefined" && "showDirectoryPicker" in window;
+  const effectiveTab = compact && activeTab === "sources" ? "files" : activeTab;
+
+  const tabsIndicator = useSlidingIndicator(effectiveTab, ".active");
   const engine = useSyncExternalStore(subscribeUploadEngine, getUploadSnapshot);
+  const modalRef = useRef<HTMLElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const dirPickerRef = useRef<HTMLInputElement>(null);
 
   const [serverJobs, setServerJobs] = useState<StoredFile[]>([]);
   const [serverJobError, setServerJobError] = useState("");
   const [locateError, setLocateError] = useState("");
+  const [bindAlbum, setBindAlbum] = useState(true);
 
   useEffect(() => {
-    const pollJobs = () =>
-      requestJson<StoredFile[]>("jobs")
-        .then((res) => {
-          setServerJobs(res);
-          setServerJobError("");
-        })
-        .catch((err) =>
-          setServerJobError(err instanceof Error ? err.message : String(err)),
-        );
-    void pollJobs();
-    const timer = setInterval(pollJobs, 4000);
-    return () => clearInterval(timer);
-  }, []);
+    setBindAlbum(true);
+  }, [targetAlbum?.id]);
+
+  const effectiveAlbum = bindAlbum && targetAlbum ? targetAlbum : null;
+
+  useEffect(() => {
+    if (compact && activeTab === "sources") {
+      onSelectTab("files");
+    }
+  }, [compact, activeTab, onSelectTab]);
+
+  useEffect(() => {
+    modalRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const isBusy = engine.running || engine.scanning;
+  const hasServerJobs = serverJobs.length > 0;
+
+  useEffect(() => {
+    if (effectiveTab === "apple") return;
+    let controller: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const pollJobs = async () => {
+      if (disposed || document.hidden) return;
+      controller?.abort();
+      const nextController = new AbortController();
+      controller = nextController;
+      try {
+        const res = await requestJson<StoredFile[]>(
+          "jobs",
+          undefined,
+          "GET",
+          nextController.signal,
+        );
+        if (!disposed && !nextController.signal.aborted) {
+          setServerJobs(res);
+          setServerJobError("");
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!disposed) {
+          setServerJobError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    };
+
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return;
+      const delay = isBusy || hasServerJobs ? 4000 : 15000;
+      timer = setTimeout(() => {
+        void pollJobs().finally(() => {
+          scheduleNext();
+        });
+      }, delay);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        controller?.abort();
+      } else {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        void pollJobs().finally(() => {
+          scheduleNext();
+        });
+      }
+    };
+
+    void pollJobs().finally(() => {
+      scheduleNext();
+    });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [effectiveTab, isBusy, hasServerJobs]);
+
+  const tabItems = compact
+    ? [
+        ["files", "文件上传"],
+        ["apple", "Apple 照片库"],
+      ]
+    : [
+        ["files", "文件上传"],
+        ["sources", "持续导入"],
+        ["apple", "Apple 照片库"],
+      ];
   const doneCount = engine.items.filter((x) =>
     ["done", "duplicate", "trashed", "skipped"].includes(x.state),
   ).length;
@@ -176,8 +280,10 @@ export function ImportHubModal({
   };
 
   return (
-    <div className="modal-scrim" onClick={onClose}>
+    <div className="modal-scrim upload-scrim" onClick={onClose}>
       <section
+        ref={modalRef}
+        tabIndex={-1}
         className="modal-card upload-modal"
         role="dialog"
         aria-modal="true"
@@ -198,25 +304,36 @@ export function ImportHubModal({
           ref={tabsIndicator.ref}
           style={tabsIndicator.style}
         >
-          {[
-            ["files", "文件上传"],
-            ["sources", "持续导入"],
-            ["apple", "Apple 照片库"],
-          ].map(([id, title]) => (
+          {tabItems.map(([id, title]) => (
             <button
               type="button"
               key={id}
               onClick={() => onSelectTab(id)}
-              className={activeTab === id ? "active" : ""}
-              aria-pressed={activeTab === id}
+              className={effectiveTab === id ? "active" : ""}
+              aria-pressed={effectiveTab === id}
             >
               {title}
             </button>
           ))}
         </div>
 
-        <div className="modal-body" key={activeTab}>
-          {activeTab !== "apple" && (
+        <div className="modal-body" key={effectiveTab}>
+          {effectiveTab !== "apple" && effectiveAlbum && (
+            <div className="upload-target-album-bar">
+              <span>
+                导入后自动加入相簿 <strong>{effectiveAlbum.name}</strong>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setBindAlbum(false)}
+              >
+                改为仅存照片库
+              </button>
+            </div>
+          )}
+
+          {effectiveTab !== "apple" && (
             <div className="upload-dates">
               <label>
                 <span>拍摄日期</span>
@@ -251,7 +368,7 @@ export function ImportHubModal({
             </div>
           )}
 
-          {activeTab === "files" && (
+          {effectiveTab === "files" && (
             <>
               <button
                 type="button"
@@ -280,7 +397,7 @@ export function ImportHubModal({
             </>
           )}
 
-          {activeTab === "sources" && (
+          {effectiveTab === "sources" && (
             <div className="source-panel">
               <div className="source-icon">
                 <FolderOpen size={28} />
@@ -301,23 +418,50 @@ export function ImportHubModal({
                   <>
                     <ActionButton
                       variant="primary"
+                      disabled={!supportsDirectoryPicker}
                       onClick={() => void startDirectoryWatch()}
                     >
                       <FolderOpen size={15} />
                       <span>选择文件夹</span>
                     </ActionButton>
-                    <ActionButton onClick={() => void startDirectoryWatch(true)}>
+                    <ActionButton
+                      disabled={!supportsDirectoryPicker}
+                      onClick={() => void startDirectoryWatch(true)}
+                    >
                       <RefreshCw size={15} />
                       <span>重新连接</span>
                     </ActionButton>
                   </>
                 )}
               </div>
+              {!supportsDirectoryPicker && (
+                <div className="source-compat-note">
+                  <p>
+                    当前浏览器不支持文件夹持续监测（需桌面端 Chrome / Edge 的 File System Access API）。
+                  </p>
+                  <div className="source-compat-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onSelectTab("files")}
+                    >
+                      改用文件上传
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onSelectTab("apple")}
+                    >
+                      使用 Apple 客户端
+                    </button>
+                  </div>
+                </div>
+              )}
               <small>Chrome 支持文件夹持续读取；Apple 照片库请使用客户端。</small>
             </div>
           )}
 
-          {activeTab === "apple" && (
+          {effectiveTab === "apple" && (
             <div className="apple-panel">
               <div className="apple-illustration">
                 <Monitor size={58} strokeWidth={1.1} />
@@ -374,7 +518,7 @@ export function ImportHubModal({
             </div>
           )}
 
-          {activeTab !== "apple" && engine.items.length > 0 && (
+          {effectiveTab !== "apple" && engine.items.length > 0 && (
             <div className="upload-queue">
               <div className="queue-header">
                 <span className="queue-summary">
@@ -385,17 +529,22 @@ export function ImportHubModal({
                 </span>
                 <div>
                   {isBusy && !engine.paused ? (
-                    <button type="button" onClick={pauseUploads}>
+                    <button type="button" className="btn btn-sm" onClick={pauseUploads}>
                       <Pause size={14} />
                       <span>暂停</span>
                     </button>
                   ) : engine.paused || errorCount ? (
-                    <button type="button" onClick={resumeUploads}>
+                    <button type="button" className="btn btn-sm" onClick={resumeUploads}>
                       <Play size={14} />
                       <span>继续{errorCount ? " / 重试" : ""}</span>
                     </button>
                   ) : null}
-                  <button type="button" disabled={!doneCount} onClick={clearCompletedUploads}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!doneCount}
+                    onClick={clearCompletedUploads}
+                  >
                     清除已完成
                   </button>
                 </div>
@@ -421,13 +570,13 @@ export function ImportHubModal({
             </div>
           )}
 
-          {activeTab !== "apple" && serverJobError && (
+          {effectiveTab !== "apple" && serverJobError && (
             <div className="inline-alert" role="alert">
               {serverJobError}
             </div>
           )}
 
-          {activeTab !== "apple" && (
+          {effectiveTab !== "apple" && (
             <button
               type="button"
               className="text-link processing-link"
@@ -438,7 +587,7 @@ export function ImportHubModal({
             </button>
           )}
 
-          {activeTab !== "apple" && serverJobs.length > 0 && (
+          {effectiveTab !== "apple" && serverJobs.length > 0 && (
             <details className="processing-jobs">
               <summary>服务器处理 · {serverJobs.length} 项</summary>
               {serverJobs.map((f) => (
@@ -456,6 +605,7 @@ export function ImportHubModal({
                   {f.status === "error" && (
                     <button
                       type="button"
+                      className="btn btn-sm"
                       onClick={() =>
                         void requestJson(`files/${f.hash}/retry`, {})
                           .then(() =>
@@ -493,7 +643,7 @@ export function ImportHubModal({
           type="file"
           multiple
           onChange={(e) => {
-            enqueueUploadFiles(Array.from(e.target.files || []));
+            enqueueUploadFiles(Array.from(e.target.files || []), effectiveAlbum?.id || "");
             e.target.value = "";
           }}
         />
@@ -506,7 +656,7 @@ export function ImportHubModal({
             webkitdirectory: "",
           } as React.InputHTMLAttributes<HTMLInputElement>)}
           onChange={(e) => {
-            enqueueUploadFiles(Array.from(e.target.files || []));
+            enqueueUploadFiles(Array.from(e.target.files || []), effectiveAlbum?.id || "");
             e.target.value = "";
           }}
         />
