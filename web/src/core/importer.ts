@@ -34,6 +34,7 @@ export interface UploadQueueEntry {
   completionState?: "done" | "duplicate";
   state: UploadTaskPhase;
   progress: number;
+  readProgress?: number;
   bytesPerSecond: number;
   error?: string;
   date?: string;
@@ -78,6 +79,7 @@ type WatchableDirectoryHandle = FileSystemDirectoryHandle & {
 
 const SUPPORTED_MEDIA_EXT =
   /\.(jpe?g|heic|heif|png|webp|gif|tiff?|avif|jxl|dng|cr[23]|nef|arw|raf|rw2|orf|pef|srw|mov|mp4|m4v|avi|mkv|mts|3gp|aae|xmp|livp)$/i;
+const VIDEO_MEDIA_EXT = /\.(mov|mp4|m4v|avi|mkv|mts|3gp)$/i;
 
 let engineState: UploadEngineSnapshot = {
   items: [],
@@ -347,6 +349,9 @@ function computeFileSha256(file: File, onProgress: (ratio: number) => void): Pro
 }
 
 async function extractCaptureDate(file: File): Promise<Date> {
+  if (VIDEO_MEDIA_EXT.test(file.name)) {
+    return new Date(file.lastModified);
+  }
   try {
     const parsed = await exifr.parse(file, {
       pick: ["DateTimeOriginal", "CreateDate"],
@@ -364,11 +369,13 @@ async function extractCaptureDate(file: File): Promise<Date> {
 
 async function prepareUploadEntry(entry: UploadQueueEntry): Promise<{ date: Date; hash: string }> {
   entry.state = "reading";
+  entry.readProgress = 0;
   entry.error = undefined;
   broadcastState();
   const date = await extractCaptureDate(entry.file);
   entry.date = formatIsoDayLocal(date);
   const hash = await computeFileSha256(entry.file, (r) => {
+    entry.readProgress = r;
     entry.progress = r * 0.05;
     broadcastThrottled();
   });

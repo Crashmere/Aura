@@ -80,6 +80,13 @@ function UploadQueueItem({
         <strong title={entry.name}>{entry.name}</strong>
         <small>
           {entry.error || UPLOAD_PHASE_LABELS[entry.state]} · {formatByteSize(entry.file.size)}
+          {entry.state === "reading" && (
+            <span>
+              {entry.readProgress
+                ? ` · 本地校验 ${Math.round(entry.readProgress * 100)}%`
+                : " · 等待系统提供文件"}
+            </span>
+          )}
           {entry.state === "uploading" && (
             <span className="upload-rate"> · {formatUploadRate(entry.bytesPerSecond)}</span>
           )}
