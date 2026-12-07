@@ -417,8 +417,9 @@ export function LightboxStudio({
     stageRef,
     scale: zoomScale,
     pan: panOffset,
-    enabled: isPresent && !covered && !coverPickerOpen,
+    enabled: isPresent && !covered && !coverPickerOpen && !moreMenuOpen && !playbackDiagnosticsOpen,
     navigationOnly: isVideoStage,
+    navigationKey: asset.id,
     imageSize: dims,
     maximum: maximumZoom,
     onChange: (view) => {

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { TrackpadSwipe } from "./trackpad-swipe";
+import { createTrackpadSwipe, isInteractiveWheelTarget, isTrackpadWheelEvent, type TrackpadSwipe, WHEEL_BURST_RESET_MS } from "./trackpad-swipe";
 
 let scrollLocks = 0;
 let restoreScroll: (() => void) | undefined;
@@ -85,13 +85,14 @@ export function clampPhotoPan(pan: PhotoPan, scale: number, width: number, heigh
 }
 
 export function usePhotoViewGestures({
-  stageRef, scale, pan, enabled, navigationOnly = false, onChange, onNavigate, getViewport, imageSize, maximum = 5,
+  stageRef, scale, pan, enabled, navigationOnly = false, navigationKey, onChange, onNavigate, getViewport, imageSize, maximum = 5,
 }: {
   stageRef: RefObject<HTMLElement | null>;
   scale: number;
   pan: PhotoPan;
   enabled: boolean;
   navigationOnly?: boolean;
+  navigationKey?: string;
   onChange: (view: PhotoView) => void;
   onNavigate?: (direction: -1 | 1) => void;
   getViewport?: (target: Element) => HTMLElement | null;
@@ -101,22 +102,25 @@ export function usePhotoViewGestures({
   const viewRef = useRef<PhotoView>({ scale, pan });
   const wheelRef = useRef<{
     time: number; pinch: boolean; trackpad: boolean;
-    action: "pan" | "navigate"; swipe: TrackpadSwipe;
+    action: "pan" | "navigate";
   } | null>(null);
+  const swipeRef = useRef<TrackpadSwipe | null>(null);
   const safariRef = useRef<{ scale: number; viewport: HTMLElement } | null>(null);
   const safariUntilRef = useRef(0);
   const [active, setActive] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hasNavigation = !!onNavigate;
+  const zoomed = scale > 1.01;
 
   useLayoutEffect(() => { viewRef.current = { scale, pan }; }, [scale, pan]);
+  useLayoutEffect(() => { swipeRef.current?.cancel(); }, [enabled, navigationKey, navigationOnly, zoomed]);
   useLayoutEffect(() => {
-    if (enabled && !navigationOnly) return;
-    if (!enabled) wheelRef.current = null;
+    wheelRef.current = null;
     safariRef.current = null;
     safariUntilRef.current = 0;
     clearTimeout(idleTimer.current);
     setActive(false);
-  }, [enabled, navigationOnly]);
+  }, [enabled, navigationKey, navigationOnly]);
 
   function markActive() {
     clearTimeout(idleTimer.current);
@@ -126,7 +130,7 @@ export function usePhotoViewGestures({
 
   function viewportFor(event: Event) {
     const target = event.target instanceof Element ? event.target : null;
-    if (!enabled || !target || target.closest("button, input, textarea, select, [contenteditable], [role='slider'], .player-controls")) return null;
+    if (!enabled || !target || isInteractiveWheelTarget(target)) return null;
     return getViewport ? getViewport(target) : stageRef.current;
   }
 
@@ -154,35 +158,42 @@ export function usePhotoViewGestures({
     });
   }
 
+  const navigateSwipe = useEffectEvent((direction: -1 | 1) => {
+    if (enabled && (navigationOnly || viewRef.current.scale <= 1.01)) onNavigate?.(direction);
+  });
   const handleWheel = useEffectEvent((event: WheelEvent) => {
     const viewport = viewportFor(event);
-    if (!viewport || event.altKey || event.metaKey) return;
-    if (navigationOnly && (event.ctrlKey || event.deltaMode !== 0 || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.3)) return;
+    const swipe = swipeRef.current;
+    if (!viewport || event.altKey || event.metaKey || (navigationOnly && (event.ctrlKey || event.deltaMode !== 0))) {
+      swipe?.cancel();
+      return;
+    }
+    if (navigationOnly) {
+      swipe?.consume(event, viewport.clientWidth);
+      return;
+    }
     event.preventDefault();
     const now = performance.now();
     // Safari may emit wheel events as well as its native pinch sequence.
     if (safariRef.current || (event.ctrlKey && now < safariUntilRef.current)) return;
-    if (!event.deltaX && !event.deltaY) return;
     let wheel = wheelRef.current;
-    if (!wheel || now - wheel.time > 220 || wheel.pinch !== event.ctrlKey) {
-      // WheelEvent has no device identity. Fine pixel deltas and horizontal
-      // scrolling identify a trackpad burst; coarse/line wheels retain zoom.
+    if (!wheel || now - wheel.time > WHEEL_BURST_RESET_MS || wheel.pinch !== event.ctrlKey) {
       wheel = {
         time: now, pinch: event.ctrlKey,
-        trackpad: event.deltaMode === 0 && (event.deltaX !== 0 || Math.abs(event.deltaY) < 50 || !Number.isInteger(event.deltaY)),
+        trackpad: isTrackpadWheelEvent(event),
         action: viewRef.current.scale > 1.01 ? "pan" : "navigate",
-        swipe: new TrackpadSwipe(),
       };
       wheelRef.current = wheel;
     }
     wheel.time = now;
-    if (!navigationOnly && (event.ctrlKey || !wheel.trackpad)) {
-      zoomAt(zoomPhotoWithWheel(viewRef.current.scale, event, viewport.clientHeight, maximum), viewport, event.clientX, event.clientY);
+    if (event.ctrlKey || event.deltaMode !== 0 || !wheel.trackpad) {
+      swipe?.cancel();
+      if (event.deltaY) zoomAt(zoomPhotoWithWheel(viewRef.current.scale, event, viewport.clientHeight, maximum), viewport, event.clientX, event.clientY);
       return;
     }
-    if (navigationOnly) wheel.action = "navigate";
-    else if (viewRef.current.scale > 1.01) wheel.action = "pan";
+    if (viewRef.current.scale > 1.01) wheel.action = "pan";
     if (wheel.action === "pan") {
+      swipe?.cancel();
       const view = viewRef.current;
       changeView({ scale: view.scale, pan: clampPhotoPan({
         x: view.pan.x - event.deltaX,
@@ -190,8 +201,7 @@ export function usePhotoViewGestures({
       }, view.scale, viewport.clientWidth, viewport.clientHeight, imageSize?.width, imageSize?.height) });
       return;
     }
-    const direction = wheel.swipe.consume(event.deltaX, event.deltaY);
-    if (direction) onNavigate?.(direction);
+    swipe?.consume(event, viewport.clientWidth);
   });
 
   const handleGesture = useEffectEvent((event: Event) => {
@@ -200,8 +210,9 @@ export function usePhotoViewGestures({
     const viewport = safariRef.current?.viewport || viewportFor(event);
     if (!enabled || !viewport) return;
     event.preventDefault();
-    safariUntilRef.current = performance.now() + 220;
+    safariUntilRef.current = performance.now() + WHEEL_BURST_RESET_MS;
     wheelRef.current = null;
+    swipeRef.current?.cancel();
     if (event.type === "gesturestart") {
       safariRef.current = { scale: viewRef.current.scale, viewport };
     } else if (event.type === "gestureend") {
@@ -214,6 +225,8 @@ export function usePhotoViewGestures({
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
+    const swipe = hasNavigation ? createTrackpadSwipe(navigateSwipe) : null;
+    swipeRef.current = swipe;
     // Non-passive listeners suppress page zoom, scrolling and history swipes.
     stage.addEventListener("wheel", handleWheel, { passive: false });
     for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
@@ -224,8 +237,10 @@ export function usePhotoViewGestures({
       for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
         stage.removeEventListener(type, handleGesture);
       }
+      swipe?.disconnect();
+      swipeRef.current = null;
       clearTimeout(idleTimer.current);
     };
-  }, [stageRef]);
+  }, [stageRef, hasNavigation]);
   return active;
 }
