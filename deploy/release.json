@@ -1,1 +1,9 @@
-{"app":"aura","build":["make","linux"],"binary":"bin/aura-linux-amd64","portal":true,"restricted":true,"gzip":false}
+{
+  "app": "aura",
+  "port": 18087,
+  "build": [
+    "make",
+    "linux"
+  ],
+  "binary": "bin/aura-linux-amd64"
+}

@@ -7,7 +7,7 @@
   "repo": "https://github.com/Crashmere/Aura",
   "root": "/opt/aura",
   "port": 18087,
-  "user": "aura",
+  "user": "root",
   "units": [
     "aura.service"
   ],
@@ -92,15 +92,6 @@
       "purpose": "服务程序、固定发布脚本、隔离的 NVIDIA 图像及 DINO 运行环境、模型权重；模型和可重建运行环境不纳入新保护副本及临时备份，现有安装保留。",
       "kind": "binaries",
       "browse": false,
-      "cleanup": false
-    },
-    {
-      "id": "docs",
-      "name": "维护文档",
-      "path": "/opt/aura/docs",
-      "purpose": "架构、API、Apple 客户端、部署与恢复说明。",
-      "kind": "documents",
-      "browse": true,
       "cleanup": false
     }
   ],
