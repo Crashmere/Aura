@@ -1084,6 +1084,15 @@ export function LightboxStudio({
         positionIndex={positionIndex}
         coverPickerOpen={coverPickerOpen}
         isLocked={isLocked}
+        wheelNavigateEnabled={
+          isPresent &&
+          !covered &&
+          !chromeHidden &&
+          !coverPickerOpen &&
+          !moreMenuOpen &&
+          !playbackDiagnosticsOpen &&
+          !isLocked
+        }
         onSelectVersion={(hash) => {
           setNavDir("fade");
           setPlayingVideoFile(null);
@@ -1095,6 +1104,7 @@ export function LightboxStudio({
           setNavDir(dir);
           onSelectAsset(item);
         }}
+        onNavigateBy={navigateBy}
       />
     </div>
   );

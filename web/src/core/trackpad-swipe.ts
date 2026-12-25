@@ -11,9 +11,28 @@ export function isInteractiveWheelTarget(target: EventTarget | null): boolean {
   );
 }
 
+type LegacyWheelEvent = WheelEvent & {
+  wheelDeltaX?: number;
+  wheelDeltaY?: number;
+};
+
 // WheelEvent has no device identity. Preserve coarse/line mouse-wheel zoom.
 export function isTrackpadWheelEvent(event: WheelEvent): boolean {
   return event.deltaMode === 0 && (event.deltaX !== 0 || Math.abs(event.deltaY) < 50 || !Number.isInteger(event.deltaY));
+}
+
+// Discrete vertical mouse wheel only; exclude trackpads, horizontal scrolls, and modifier/pinch wheels.
+export function isMouseWheelEvent(event: WheelEvent): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+  if (event.deltaX !== 0 || event.deltaY === 0) return false;
+  if (event.deltaMode !== 0) return true;
+  if (Math.abs(event.deltaY) < 50) return false;
+  const legacy = event as LegacyWheelEvent;
+  if (typeof legacy.wheelDeltaX === "number" && legacy.wheelDeltaX !== 0) return false;
+  if (typeof legacy.wheelDeltaY === "number") {
+    return legacy.wheelDeltaY !== 0 && legacy.wheelDeltaY % 120 === 0;
+  }
+  return Number.isInteger(event.deltaY);
 }
 
 // Port of Folio's paginated wheel controller and sheet-release thresholds, limited to horizontal navigation.

@@ -1,6 +1,8 @@
+import { useEffect, useEffectEvent, useRef } from "react";
 import { buildMediaUrl } from "../../core/client";
 import type { CatalogAsset, StoredFile } from "../../core/types";
 import { CollapsibleRegion, useSlidingIndicator } from "../../core/motion";
+import { isMouseWheelEvent, WHEEL_BURST_RESET_MS } from "../../core/trackpad-swipe";
 import { describeVersionPillLabel } from "./formatters";
 
 /** Bottom version switcher pills and adjacent photo filmstrip rail. */
@@ -15,10 +17,12 @@ export function LightboxBottomBar({
   positionIndex,
   coverPickerOpen,
   isLocked,
+  wheelNavigateEnabled,
   onSelectVersion,
   onSetAsPrimary,
   onOpenCompare,
   onSelectNeighbor,
+  onNavigateBy,
 }: {
   asset: CatalogAsset;
   effectiveAsset: CatalogAsset;
@@ -30,15 +34,57 @@ export function LightboxBottomBar({
   positionIndex: number;
   coverPickerOpen: boolean;
   isLocked: boolean;
+  wheelNavigateEnabled: boolean;
   onSelectVersion: (hash: string) => void;
   onSetAsPrimary: (hash: string) => void;
   onOpenCompare: (left: CatalogAsset, right: CatalogAsset) => void;
   onSelectNeighbor: (item: CatalogAsset, dir: "next" | "prev" | "fade") => void;
+  onNavigateBy: (delta: -1 | 1) => void;
 }) {
   const versionTabs = useSlidingIndicator(
     `${effectiveAsset.primary}:${versionSelectableFiles.length}:${playingVideoFile?.hash || ""}`,
     ".version-pill.is-active",
   );
+  const hasFilmstrip = positionIndex >= 0 && neighbors.length > 1;
+  const railRef = useRef<HTMLDivElement>(null);
+  const wheelBurstRef = useRef<{ time: number; trackpad: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!wheelNavigateEnabled || !hasFilmstrip) {
+      wheelBurstRef.current = null;
+    }
+  }, [wheelNavigateEnabled, hasFilmstrip]);
+
+  const handleFilmstripWheel = useEffectEvent((event: WheelEvent) => {
+    if (!wheelNavigateEnabled || !hasFilmstrip) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!event.deltaX && !event.deltaY) return;
+
+    const now = performance.now();
+    const mouseWheel = isMouseWheelEvent(event);
+    let burst = wheelBurstRef.current;
+    if (!burst || now - burst.time > WHEEL_BURST_RESET_MS) {
+      burst = { time: now, trackpad: !mouseWheel };
+      wheelBurstRef.current = burst;
+    } else {
+      burst.time = now;
+      if (!mouseWheel) burst.trackpad = true;
+    }
+
+    if (burst.trackpad || !mouseWheel) return;
+
+    event.preventDefault();
+    onNavigateBy(event.deltaY > 0 ? 1 : -1);
+  });
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail || !hasFilmstrip) return;
+    rail.addEventListener("wheel", handleFilmstripWheel, { passive: false });
+    return () => {
+      rail.removeEventListener("wheel", handleFilmstripWheel);
+    };
+  }, [hasFilmstrip]);
 
   return (
     <CollapsibleRegion
@@ -103,8 +149,13 @@ export function LightboxBottomBar({
           </div>
         )}
 
-        {positionIndex >= 0 && neighbors.length > 1 && (
-          <div className="filmstrip-rail" role="navigation" aria-label="相邻照片快速跳转">
+        {hasFilmstrip && (
+          <div
+            ref={railRef}
+            className="filmstrip-rail"
+            role="navigation"
+            aria-label="相邻照片快速跳转"
+          >
             {neighbors
               .slice(
                 Math.max(0, positionIndex - 9),
