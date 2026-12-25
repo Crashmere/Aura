@@ -10,6 +10,7 @@ import {
   pickRecommendedPrimary,
 } from "../../core/client";
 import { useIsPresent } from "../../core/motion";
+import { usePageScrollLock } from "../../core/photo-view";
 import type { CatalogAsset } from "../../core/types";
 import { AssetAlbumBadges, CurrentAlbumContext } from "../AssetAlbumBadges";
 import { LiveRingsIcon } from "../Icons";
@@ -26,6 +27,7 @@ export function MergePhotosModal({
   onMerge: (primary: string) => Promise<void>;
 }) {
   const isPresent = useIsPresent();
+  usePageScrollLock(isPresent);
   const recommendation = useMemo(() => pickRecommendedPrimary(left, right), [left, right]);
   const [primary, setPrimary] = useState(
     recommendation.side === "right" ? right.primary : left.primary,

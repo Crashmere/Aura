@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { buildMediaUrl, requestJson } from "../core/client";
 import { CollapsibleRegion, MotionPresence, useIsPresent } from "../core/motion";
+import { usePageScrollLock } from "../core/photo-view";
 import type { AlbumGroup, AlbumItem, CatalogAsset } from "../core/types";
 import { MobileActionSheet } from "./MobileActionSheet";
 import { PhotoTile } from "./TimelineCanvas";
@@ -1323,6 +1324,7 @@ export function AlbumActionModal({
   onSaved: (album?: AlbumItem, meta?: { addedCount?: number }) => void;
 }) {
   const isPresent = useIsPresent();
+  usePageScrollLock(isPresent);
   const [nameInput, setNameInput] = useState(
     state.kind === "rename"
       ? state.album.name

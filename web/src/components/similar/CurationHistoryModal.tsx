@@ -7,6 +7,7 @@ import {
   requestJson,
 } from "../../core/client";
 import { useIsPresent, useSlidingIndicator } from "../../core/motion";
+import { usePageScrollLock } from "../../core/photo-view";
 import type {
   CatalogAsset,
   CurationHistoryPage,
@@ -47,6 +48,7 @@ export function CurationHistoryModal({
   const [restoringId, setRestoringId] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
   const isPresent = useIsPresent();
+  usePageScrollLock(isPresent);
   const presentRef = useRef(isPresent);
   presentRef.current = isPresent;
   const tabsIndicator = useSlidingIndicator<HTMLElement>(kind, '[aria-pressed="true"]');

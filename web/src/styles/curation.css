@@ -744,6 +744,7 @@ article.task-row:hover {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: contain;
   animation: aura-scrim-fade 0.18s var(--ease-out);
 }
 
@@ -1049,7 +1050,9 @@ article.task-row:hover {
 
 .modal-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -1152,6 +1155,7 @@ article.task-row:hover {
 .filter-panel-content {
   padding: 16px 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   max-height: 62vh;
   display: flex;
   flex-direction: column;
@@ -1312,6 +1316,7 @@ article.task-row:hover {
 .filter-select-options {
   max-height: 210px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   display: flex;
   flex-direction: column;

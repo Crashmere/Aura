@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCheck, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
 import { buildMediaUrl, formatByteSize, requestJson } from "./client";
 import { useIsPresent } from "./motion";
+import { usePageScrollLock } from "./photo-view";
 import type { CatalogAsset, PurgeRequestReceipt, PurgeTaskStatus } from "./types";
 
 const LOCAL_STORAGE_KEY = "aura-pending-deletions";
@@ -281,6 +282,7 @@ export function ConfirmPurgeModal({
   onConfirm: (ids: string[], confirmation: string) => Promise<void>;
 }) {
   const isPresent = useIsPresent();
+  usePageScrollLock(isPresent);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState("");
   const busyLock = useRef(false);
