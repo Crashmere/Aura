@@ -37,6 +37,7 @@ export class VideoPlayback {
   private suspended = false;
   private wantsPlayback = false;
   private loaded = false;
+  private nativeSrcLoading = false;
   private sourceGeneration = 0;
   private targetTime = 0;
   private rate = 1;
@@ -260,6 +261,7 @@ export class VideoPlayback {
     // Container/codec hints cannot prove that the native decoder will accept the tracks.
     if (source && this.failedSourceUrl !== source.url) {
       this.mode = "source";
+      this.nativeSrcLoading = this.video.preload !== "none";
       this.video.src = source.url;
       this.callbacks.onModeChange("source");
     } else {
@@ -274,6 +276,7 @@ export class VideoPlayback {
     const url = this.descriptor!.stream.url;
     if (this.video.canPlayType("application/vnd.apple.mpegurl")) {
       this.mode = "native-hls";
+      this.nativeSrcLoading = this.video.preload !== "none";
       this.video.src = url;
       this.callbacks.onModeChange("compatibility");
       return;
@@ -392,8 +395,20 @@ export class VideoPlayback {
       this.hls.config.startPosition = this.targetTime;
       this.hls.startLoad(this.targetTime);
     } else if (!this.loaded) {
-      this.video.preload = "metadata";
-      this.video.load();
+      const preloadWasNone = this.video.preload === "none";
+      if (preloadWasNone) {
+        this.video.preload = "metadata";
+      }
+      // Avoid aborting an already-started native src fetch with a redundant load().
+      if (
+        !this.nativeSrcLoading ||
+        preloadWasNone ||
+        (this.video.readyState === 0 &&
+          this.video.networkState === HTMLMediaElement.NETWORK_IDLE)
+      ) {
+        this.nativeSrcLoading = true;
+        this.video.load();
+      }
     }
     this.loaded = true;
   }
@@ -548,6 +563,7 @@ export class VideoPlayback {
     this.resetAudioCheck();
     this.ready = false;
     this.loaded = false;
+    this.nativeSrcLoading = false;
     if (!this.disposed) {
       this.callbacks.onReady(false);
       this.callbacks.onModeChange(null);

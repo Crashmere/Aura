@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { LoaderCircle, Minus, Plus, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { buildMediaUrl, orientedDimensions } from "../../core/client";
+import { orientedDimensions } from "../../core/client";
 import { CollapsibleRegion, useIsPresent } from "../../core/motion";
 import { clampPhotoPan, usePhotoViewGestures } from "../../core/photo-view";
 import type { CatalogAsset } from "../../core/types";
@@ -32,28 +32,54 @@ function InlineLiveMotion({
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackRef = useRef<VideoPlayback | null>(null);
   const [buffering, setBuffering] = useState(true);
+  const [framePainted, setFramePainted] = useState(false);
+  const [waitingVisible, setWaitingVisible] = useState(false);
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
   useEffect(() => {
+    if (!buffering) {
+      setWaitingVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setWaitingVisible(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [buffering]);
+
+  useEffect(() => {
     const el = videoRef.current;
     if (!el || !asset.motion) return;
     el.muted = muted;
     setBuffering(true);
+    setFramePainted(false);
+    let alive = true;
+    let vfcHandle = 0;
+    const armFirstFrame = () => {
+      if (!el.requestVideoFrameCallback) return;
+      if (vfcHandle) el.cancelVideoFrameCallback?.(vfcHandle);
+      vfcHandle = el.requestVideoFrameCallback(() => {
+        vfcHandle = 0;
+        if (alive && el.videoWidth > 0) setFramePainted(true);
+      });
+    };
     const source = new VideoPlayback(el, asset.motion, asset.motionRotation || 0, {
       onReady: () => {},
       onModeChange: () => {},
       onDescriptor: () => {},
-      onSwitch: () => setBuffering(true),
+      onSwitch: () => {
+        setBuffering(true);
+        setFramePainted(false);
+        armFirstFrame();
+      },
       onError: (msg) => {
         setBuffering(false);
         onErrorRef.current(msg);
       },
     });
     playbackRef.current = source;
-    let alive = true;
+    armFirstFrame();
     void source
       .prepare()
       .then(() => {
@@ -68,6 +94,7 @@ function InlineLiveMotion({
 
     return () => {
       alive = false;
+      if (vfcHandle) el.cancelVideoFrameCallback?.(vfcHandle);
       playbackRef.current = null;
       source.destroy();
     };
@@ -82,17 +109,27 @@ function InlineLiveMotion({
   }, [isPresent]);
 
   return (
-    <div className="cs-live-overlay">
+    <div className={`cs-live-overlay ${framePainted ? "is-frame-painted" : ""}`.trim()}>
       <video
         ref={videoRef}
         className="cs-live-video"
         playsInline
-        poster={buildMediaUrl(asset.primary, "preview", asset.rotation, asset.cover?.revision)}
+        preload="auto"
         onPlay={() => playbackRef.current?.played()}
         onPause={() => playbackRef.current?.paused()}
-        onPlaying={() => setBuffering(false)}
+        onPlaying={(e) => {
+          if (!e.currentTarget.requestVideoFrameCallback && e.currentTarget.videoWidth > 0) {
+            setFramePainted(true);
+          }
+          setBuffering(false);
+        }}
         onWaiting={() => setBuffering(true)}
-        onLoadedData={() => playbackRef.current?.settled()}
+        onLoadedData={(e) => {
+          playbackRef.current?.settled();
+          if (!e.currentTarget.requestVideoFrameCallback && e.currentTarget.videoWidth > 0) {
+            setFramePainted(true);
+          }
+        }}
         onEnded={() => onEndedRef.current()}
         onError={() => {
           if (!playbackRef.current?.handleMediaError()) {
@@ -101,7 +138,7 @@ function InlineLiveMotion({
           }
         }}
       />
-      {buffering && (
+      {buffering && waitingVisible && (
         <span className="cs-live-loading">
           <LoaderCircle size={14} className="spin" />
           <span>实况加载中</span>

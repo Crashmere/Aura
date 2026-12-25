@@ -84,6 +84,7 @@ export function ProgressiveStagePhoto({
   rotationDelta = 0,
   originalMime,
   view,
+  liveBackdrop,
   onClearReady,
 }: {
   asset: CatalogAsset;
@@ -91,6 +92,7 @@ export function ProgressiveStagePhoto({
   rotationDelta?: number;
   originalMime?: string;
   view?: { scale: number; pan: { x: number; y: number } };
+  liveBackdrop?: "loading" | "playing";
   onClearReady: () => void;
 }) {
   const mediaPolicy = useNetworkMediaPolicy();
@@ -191,10 +193,11 @@ export function ProgressiveStagePhoto({
     <>
       <div
         ref={frameBoxRef}
-        className="viewer-image-frame"
+        className={`viewer-image-frame ${liveBackdrop ? "is-live-backdrop" : ""} ${liveBackdrop === "playing" ? "is-under-live-video" : ""}`.trim()}
         style={view ? { transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.scale})` } : undefined}
         role="img"
         aria-label={asset.name}
+        aria-hidden={!!liveBackdrop || undefined}
         data-image-width={dims.width}
         data-image-height={dims.height}
       >
@@ -242,13 +245,13 @@ export function ProgressiveStagePhoto({
         )}
       </div>
 
-      {zoomed && clearLoaded && <div className="viewer-image-loading" role="status">
+      {!liveBackdrop && zoomed && clearLoaded && <div className="viewer-image-loading" role="status">
         {originalLoading && <LoaderCircle size={15} className="spin" />}
         <span>{originalLoading ? "正在加载原图细节" : originalReady ? "原图" : "清晰预览"}</span>
       </div>}
 
-      <MotionPresence present={!clearLoaded && mountClearImg && !clearFailed} variant="panel">
-        {!clearLoaded && mountClearImg && !clearFailed && (
+      <MotionPresence present={!liveBackdrop && !clearLoaded && mountClearImg && !clearFailed} variant="panel">
+        {!liveBackdrop && !clearLoaded && mountClearImg && !clearFailed && (
           <div className="viewer-image-loading" role="status">
             <LoaderCircle size={15} className="spin" />
             <span>正在加载清晰图</span>
@@ -257,10 +260,10 @@ export function ProgressiveStagePhoto({
       </MotionPresence>
 
       <MotionPresence
-        present={!clearLoaded && (clearFailed || !shouldFetchClear || thumbFailed)}
+        present={!liveBackdrop && !clearLoaded && (clearFailed || !shouldFetchClear || thumbFailed)}
         variant="panel"
       >
-        {!clearLoaded && (clearFailed || !shouldFetchClear || thumbFailed) && (
+        {!liveBackdrop && !clearLoaded && (clearFailed || !shouldFetchClear || thumbFailed) && (
           <div className="viewer-quality-action">
             <button
               type="button"
@@ -311,6 +314,7 @@ export interface FramePlayheadState {
 export function StageVideoPlayer({
   asset,
   live = false,
+  liveOverlay = false,
   rotationDelta = 0,
   locked,
   chromeHidden = false,
@@ -318,6 +322,7 @@ export function StageVideoPlayer({
   onActivity,
   onControlsHoverChange,
   onPlaybackChange,
+  onFramePainted,
   onEnded,
   onPrevious,
   onNext,
@@ -328,6 +333,7 @@ export function StageVideoPlayer({
 }: {
   asset: CatalogAsset;
   live?: boolean;
+  liveOverlay?: boolean;
   rotationDelta?: number;
   locked: boolean;
   chromeHidden?: boolean;
@@ -335,6 +341,7 @@ export function StageVideoPlayer({
   onActivity: () => void;
   onControlsHoverChange: (hovered: boolean) => void;
   onPlaybackChange: (playing: boolean) => void;
+  onFramePainted?: (painted: boolean) => void;
   onEnded?: () => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -361,6 +368,9 @@ export function StageVideoPlayer({
   const [started, setStarted] = useState(live || !!framePicker);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(live || !!framePicker);
+  const [framePainted, setFramePainted] = useState(false);
+  const [waitingVisible, setWaitingVisible] = useState(!liveOverlay);
+  const framePaintedRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [resumeOnly, setResumeOnly] = useState(false);
   const [diagnostics, setDiagnostics] = useState<ReturnType<VideoPlayback["getDiagnostics"]> | null>(null);
@@ -428,14 +438,42 @@ export function StageVideoPlayer({
 
   const callbacksRef = useRef({
     onPlaybackChange,
+    onFramePainted,
     onEnded,
     onFrame: framePicker?.onChange,
   });
   callbacksRef.current = {
     onPlaybackChange,
+    onFramePainted,
     onEnded,
     onFrame: framePicker?.onChange,
   };
+
+  function markFramePainted(painted: boolean) {
+    if (framePaintedRef.current === painted) return;
+    framePaintedRef.current = painted;
+    setFramePainted(painted);
+    callbacksRef.current.onFramePainted?.(painted);
+  }
+
+  useEffect(() => {
+    if (!buffering) {
+      setWaitingVisible(false);
+      return;
+    }
+    if (!liveOverlay) {
+      setWaitingVisible(true);
+      return;
+    }
+    setWaitingVisible(false);
+    const timer = window.setTimeout(() => setWaitingVisible(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [buffering, liveOverlay]);
+
+  useEffect(() => () => {
+    framePaintedRef.current = false;
+    callbacksRef.current.onFramePainted?.(false);
+  }, []);
 
   const sourceHash = live ? asset.motion! : asset.primary;
   const sourceRotation = (live ? asset.motionRotation : asset.rotation) || 0;
@@ -487,6 +525,7 @@ export function StageVideoPlayer({
     setPlaybackSpeed(retained?.rate || 1);
     setCurrentTime(retained?.time || 0);
     setPlaying(false);
+    markFramePainted(false);
     setErrorMsg("");
     setResumeOnly(false);
     setBufferedRanges([]);
@@ -518,6 +557,7 @@ export function StageVideoPlayer({
         setResumeOnly(false);
         setBuffering(true);
         setPlaying(false);
+        markFramePainted(false);
         setCurrentTime(time);
         setBufferedRanges([]);
         lastObservedMediaTime.current = undefined;
@@ -561,6 +601,7 @@ export function StageVideoPlayer({
         if (dt > 0 && dt < 0.2) measuredFrameInterval.current = dt;
       }
       lastObservedMediaTime.current = meta.mediaTime;
+      if (el && el.videoWidth > 0) markFramePainted(true);
       emitFrameState();
       vfcHandle = el?.requestVideoFrameCallback(onVideoFrame) || 0;
     };
@@ -763,20 +804,24 @@ export function StageVideoPlayer({
   return (
     <div
       ref={stageBoxRef}
-      className={`aura-player ${playing ? "is-playing" : ""} ${started ? "is-started" : ""} ${framePicker ? "is-frame-picker" : ""} ${playing && !buffering && !errorMsg && !framePicker && !timeEditing && (fullscreen ? controlsHidden : chromeHidden) ? "controls-hidden" : ""}`}
+      className={`aura-player ${playing ? "is-playing" : ""} ${started ? "is-started" : ""} ${liveOverlay ? "is-live-overlay" : ""} ${framePainted ? "is-frame-painted" : ""} ${framePicker ? "is-frame-picker" : ""} ${playing && !buffering && !errorMsg && !framePicker && !timeEditing && (fullscreen ? controlsHidden : chromeHidden) ? "controls-hidden" : ""}`}
     >
       <video
         ref={videoRef}
         className="player-video"
         style={rotationCss}
         playsInline
-        preload={framePicker || mediaPolicy.mode !== "save" ? "metadata" : "none"}
-        poster={buildMediaUrl(
-          asset.primary,
-          "thumb",
-          asset.rotation,
-          asset.cover?.revision,
-        )}
+        preload={live && !framePicker ? "auto" : framePicker || mediaPolicy.mode !== "save" ? "metadata" : "none"}
+        poster={
+          liveOverlay
+            ? undefined
+            : buildMediaUrl(
+                asset.primary,
+                "thumb",
+                asset.rotation,
+                asset.cover?.revision,
+              )
+        }
         aria-label={live ? `${asset.name} · 实况` : asset.name}
         onPointerDown={(e) => {
           if (e.pointerType === "touch" && !locked && !framePicker) {
@@ -837,9 +882,11 @@ export function StageVideoPlayer({
           );
           emitFrameState();
         }}
-        onLoadedData={() => {
+        onLoadedData={(e) => {
           playbackRef.current?.settled();
-          if (framePicker || videoRef.current?.paused) setBuffering(false);
+          const el = e.currentTarget;
+          if (!el.requestVideoFrameCallback && el.videoWidth > 0) markFramePainted(true);
+          if (framePicker || el.paused) setBuffering(false);
           emitFrameState();
         }}
         onTimeUpdate={(e) => {
@@ -882,8 +929,12 @@ export function StageVideoPlayer({
             emitFrameState();
           }
         }}
-        onPlaying={() => {
+        onPlaying={(e) => {
           playbackRef.current?.settled();
+          const el = e.currentTarget;
+          if (!el.requestVideoFrameCallback && el.readyState >= 2 && el.videoWidth > 0) {
+            markFramePainted(true);
+          }
           setBuffering(false);
           setErrorMsg("");
           setResumeOnly(false);
@@ -970,8 +1021,8 @@ export function StageVideoPlayer({
         )}
       </MotionPresence>
 
-      <MotionPresence present={buffering} variant="panel">
-        {buffering && (
+      <MotionPresence present={buffering && waitingVisible} variant="panel">
+        {buffering && waitingVisible && (
           <div className="player-waiting" role="status" aria-label="视频缓冲中">
             <LoaderCircle className="spin" size={28} />
           </div>

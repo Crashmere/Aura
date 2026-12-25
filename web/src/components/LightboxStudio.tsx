@@ -94,6 +94,7 @@ export function LightboxStudio({
   const [selectedHashState, setSelectedHash] = useState<string>("");
   const [playingVideoFileState, setPlayingVideoFile] = useState<StoredFile | null>(null);
   const [playingLiveState, setPlayingLive] = useState(false);
+  const [liveFramePaintedState, setLiveFramePainted] = useState(false);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [playbackDiagnosticsOpen, setPlaybackDiagnosticsOpen] = useState(false);
 
@@ -145,6 +146,7 @@ export function LightboxStudio({
   const selectedHash = hasCurrentTransients ? selectedHashState : "";
   const playingVideoFile = hasCurrentTransients ? playingVideoFileState : null;
   const playingLive = hasCurrentTransients && playingLiveState;
+  const liveFramePainted = playingLive && liveFramePaintedState;
   const rotationDelta = hasCurrentTransients ? rotationDeltaState : 0;
   const coverPickerOpen = hasCurrentTransients && coverPickerOpenState;
   const zoomScale = hasCurrentTransients ? zoomScaleState : 1;
@@ -167,6 +169,7 @@ export function LightboxStudio({
     setSelectedHash("");
     setPlayingVideoFile(null);
     setPlayingLive(false);
+    setLiveFramePainted(false);
     setVideoPlaying(false);
     setPlaybackDiagnosticsOpen(false);
     setPlayerControlsHovered(false);
@@ -887,7 +890,7 @@ export function LightboxStudio({
         mediaMode={mediaPolicy.mode}
         onClose={onClose}
         onToggleLive={() => {
-          setNavDir("fade");
+          setLiveFramePainted(false);
           setPlayingLive((v) => !v);
         }}
         onOpenAlbumAdd={onOpenAlbumAdd}
@@ -971,11 +974,27 @@ export function LightboxStudio({
                 : undefined
             }
           >
-            {isVideoStage ? (
+            {(!isVideoStage || (playingLive && !coverPickerOpen && effectiveAsset.kind === "live")) && (
+              <ProgressiveStagePhoto
+                key={`${effectiveAsset.primary}:${effectiveAsset.rotation || 0}:${effectiveAsset.cover?.revision || ""}`}
+                asset={effectiveAsset}
+                zoomed={!playingLive && zoomScale > 1.05}
+                view={playingLive ? undefined : { scale: zoomScale, pan: panOffset }}
+                rotationDelta={rotationDelta}
+                originalMime={activeFile?.mime}
+                liveBackdrop={
+                  playingLive ? (liveFramePainted ? "playing" : "loading") : undefined
+                }
+                onClearReady={handleClearPhotoReady}
+              />
+            )}
+
+            {isVideoStage && (
               <StageVideoPlayer
                 key={`${effectiveAsset.primary}:${playingLive ? "live" : "video"}:${coverPickerOpen ? "picker" : "play"}`}
                 asset={effectiveAsset}
                 live={playingLive || (coverPickerOpen && effectiveAsset.kind === "live")}
+                liveOverlay={playingLive && !coverPickerOpen && effectiveAsset.kind === "live"}
                 rotationDelta={rotationDelta}
                 locked={isLocked}
                 diagnosticsOpen={playbackDiagnosticsOpen}
@@ -987,8 +1006,12 @@ export function LightboxStudio({
                 onActivity={revealChrome}
                 onControlsHoverChange={setPlayerControlsHovered}
                 onPlaybackChange={setVideoPlaying}
+                onFramePainted={setLiveFramePainted}
                 onEnded={() => {
-                  if (playingLive) setPlayingLive(false);
+                  if (playingLive) {
+                    setLiveFramePainted(false);
+                    setPlayingLive(false);
+                  }
                 }}
                 onPrevious={() => navigateBy(-1)}
                 onNext={() => navigateBy(1)}
@@ -1001,16 +1024,6 @@ export function LightboxStudio({
                       }
                     : undefined
                 }
-              />
-            ) : (
-              <ProgressiveStagePhoto
-                key={`${effectiveAsset.primary}:${effectiveAsset.rotation || 0}:${effectiveAsset.cover?.revision || ""}`}
-                asset={effectiveAsset}
-                zoomed={zoomScale > 1.05}
-                view={{ scale: zoomScale, pan: panOffset }}
-                rotationDelta={rotationDelta}
-                originalMime={activeFile?.mime}
-                onClearReady={handleClearPhotoReady}
               />
             )}
 

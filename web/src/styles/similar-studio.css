@@ -1126,16 +1126,23 @@
   position: absolute;
   inset: 0;
   z-index: 3;
-  background: #0d0d0c;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
 }
 
 .cs-live-video {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.1s var(--ease-out);
+}
+
+.cs-live-overlay.is-frame-painted .cs-live-video {
+  opacity: 1;
 }
 
 .cs-live-loading {
@@ -2436,7 +2443,8 @@
   .sc-card,
   .sc-pane-hit img,
   .cs-inspector,
-  .cs-dec-btn {
+  .cs-dec-btn,
+  .cs-live-video {
     transition: none;
     animation: none;
   }
