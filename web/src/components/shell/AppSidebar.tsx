@@ -45,6 +45,24 @@ function ModuleIcon({ id }: { id: WorkspaceViewId }) {
   }
 }
 
+type StorageSegmentKey = "photo" | "live" | "video";
+
+interface StorageSegment {
+  key: StorageSegmentKey;
+  label: string;
+  count: number;
+  color: string;
+  className: string;
+}
+
+function formatSharePercent(count: number, total: number): string {
+  if (count <= 0 || total <= 0) return "0%";
+  const pct = (count / total) * 100;
+  if (pct >= 99.95) return "100%";
+  if (pct < 0.1) return "< 0.1%";
+  return `${pct.toFixed(1)}%`;
+}
+
 export function AppSidebar({
   activeView,
   collapsed,
@@ -82,10 +100,63 @@ export function AppSidebar({
   const dinoPending = photoPending + videoPending;
   const serverQueued = telemetry?.queued || 0;
 
+  const storageBarRef = React.useRef<HTMLDivElement>(null);
+  const [hoveredSegment, setHoveredSegment] = React.useState<{
+    key: StorageSegmentKey;
+    arrowX: number;
+  } | null>(null);
+  const [lastSegment, setLastSegment] = React.useState<{
+    key: StorageSegmentKey;
+    arrowX: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (compact || isRail) {
+      setHoveredSegment(null);
+    }
+  }, [compact, isRail]);
+
   const liveCount = telemetry?.live || 0;
   const videoCount = telemetry?.videos || 0;
   const photoCount = telemetry ? Math.max(0, telemetry.total - liveCount - videoCount) : 0;
   const breakdownSum = Math.max(1, photoCount + liveCount + videoCount);
+  const allStorageSegments: StorageSegment[] = [
+    { key: "photo", label: "静态照片", count: photoCount, color: "#475569", className: "is-photo" },
+    { key: "live", label: "实况照片", count: liveCount, color: "#0284c7", className: "is-live" },
+    { key: "video", label: "视频", count: videoCount, color: "#d97706", className: "is-video" },
+  ];
+  const storageSegments = allStorageSegments.filter((seg) => seg.count > 0);
+
+  const activeSegment =
+    !compact && !isRail && hoveredSegment
+      ? storageSegments.find((seg) => seg.key === hoveredSegment.key)
+      : undefined;
+  const displayKey = activeSegment?.key ?? lastSegment?.key;
+  const displaySegment = displayKey
+    ? storageSegments.find((seg) => seg.key === displayKey)
+    : undefined;
+  const tooltipArrowX = activeSegment
+    ? hoveredSegment!.arrowX
+    : (lastSegment?.arrowX ?? 96);
+
+  const handleSegmentPointerEnter = (
+    segKey: StorageSegmentKey,
+    e: React.PointerEvent<HTMLSpanElement>,
+  ) => {
+    if (compact || isRail || e.pointerType === "touch") return;
+    const card = storageBarRef.current?.closest(".storage-card");
+    const segEl = e.currentTarget;
+    const cardRect = card?.getBoundingClientRect();
+    const segRect = segEl.getBoundingClientRect();
+    const cardWidth = cardRect ? cardRect.width : 212;
+    const rawArrowX = cardRect
+      ? segRect.left - cardRect.left + segRect.width / 2
+      : segEl.offsetLeft + segEl.offsetWidth / 2 + 10;
+    const arrowX = Math.min(Math.max(rawArrowX, 16), Math.max(16, cardWidth - 16));
+    const next = { key: segKey, arrowX };
+    setHoveredSegment(next);
+    setLastSegment(next);
+  };
 
   return (
     <>
@@ -261,33 +332,70 @@ export function AppSidebar({
                 <span>{formatByteSize(telemetry.bytes)}</span>
               </div>
             ) : (
-              <div className="storage-card">
+              <div className={`storage-card ${activeSegment ? "is-inspecting" : ""}`}>
+                {!compact && displaySegment && (
+                  <div
+                    className={`storage-tooltip ${activeSegment ? "is-visible" : ""}`}
+                    role="tooltip"
+                    aria-hidden={!activeSegment}
+                    style={
+                      {
+                        "--tooltip-accent": displaySegment.color,
+                        "--tooltip-arrow-x": `${tooltipArrowX}px`,
+                      } as React.CSSProperties
+                    }
+                  >
+                    <div className="storage-tooltip-head">
+                      <span className="storage-tooltip-label">
+                        <i className="storage-tooltip-dot" aria-hidden="true" />
+                        <span>{displaySegment.label}</span>
+                      </span>
+                      <strong className="storage-tooltip-value">
+                        {displaySegment.count.toLocaleString("zh-CN")} 项
+                      </strong>
+                    </div>
+                    <div className="storage-tooltip-meta">
+                      <span>图库项目占比</span>
+                      <span>{formatSharePercent(displaySegment.count, breakdownSum)}</span>
+                    </div>
+                  </div>
+                )}
                 <div className="storage-row">
                   <span>原件存储</span>
                   <strong>{formatByteSize(telemetry.bytes)}</strong>
                 </div>
-                <div
-                  className="storage-bar"
-                  title={`照片 ${photoCount.toLocaleString("zh-CN")} · 实况 ${liveCount.toLocaleString("zh-CN")} · 视频 ${videoCount.toLocaleString("zh-CN")}`}
-                >
-                  {photoCount > 0 && (
-                    <span
-                      className="storage-seg is-photo"
-                      style={{ width: `${(photoCount / breakdownSum) * 100}%` }}
-                    />
-                  )}
-                  {liveCount > 0 && (
-                    <span
-                      className="storage-seg is-live"
-                      style={{ width: `${(liveCount / breakdownSum) * 100}%` }}
-                    />
-                  )}
-                  {videoCount > 0 && (
-                    <span
-                      className="storage-seg is-video"
-                      style={{ width: `${(videoCount / breakdownSum) * 100}%` }}
-                    />
-                  )}
+                <div className="storage-bar-wrap">
+                  <div
+                    ref={storageBarRef}
+                    className={`storage-bar ${activeSegment ? "has-hover" : ""}`}
+                    aria-label={`项目分布：静态照片 ${photoCount.toLocaleString("zh-CN")} 项，实况照片 ${liveCount.toLocaleString("zh-CN")} 项，视频 ${videoCount.toLocaleString("zh-CN")} 项`}
+                    onPointerLeave={!compact ? () => setHoveredSegment(null) : undefined}
+                  >
+                    {storageSegments.map((seg) => {
+                      const isHovered = activeSegment?.key === seg.key;
+                      return (
+                        <span
+                          key={seg.key}
+                          className={`storage-seg ${seg.className} ${isHovered ? "is-hovered" : ""}`}
+                          style={{ width: `${(seg.count / breakdownSum) * 100}%` }}
+                          onPointerEnter={
+                            !compact ? (e) => handleSegmentPointerEnter(seg.key, e) : undefined
+                          }
+                          onPointerMove={
+                            !compact
+                              ? (e) => {
+                                  if (hoveredSegment?.key !== seg.key) {
+                                    handleSegmentPointerEnter(seg.key, e);
+                                  }
+                                }
+                              : undefined
+                          }
+                        >
+                          <span className="storage-seg-fill" />
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
                 <small>
                   {telemetry.originals.toLocaleString("zh-CN")} 份原件 ·{" "}
