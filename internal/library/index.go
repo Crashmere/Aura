@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS video_tasks(hash TEXT PRIMARY KEY REFERENCES files(ha
 CREATE INDEX IF NOT EXISTS video_tasks_due ON video_tasks(retry_at,queued_at,hash);
 CREATE TABLE IF NOT EXISTS job_activity(hash TEXT PRIMARY KEY REFERENCES files(hash) ON DELETE CASCADE,activity_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_activity_time ON job_activity(activity_at DESC,hash DESC);
+CREATE TABLE IF NOT EXISTS catalog_meta(name TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS asset_time_dirty(asset_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS asset_times(asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,captured_utc TEXT NOT NULL,captured_day TEXT NOT NULL,captured_month TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS asset_times_order ON asset_times(captured_utc DESC,asset_id DESC);
+CREATE INDEX IF NOT EXISTS asset_times_day ON asset_times(captured_day,captured_utc DESC,asset_id DESC);
+CREATE INDEX IF NOT EXISTS asset_times_month ON asset_times(captured_month,asset_id);
 `
 
 func (l *Library) initializeIndexes() error {
@@ -78,6 +84,9 @@ func (l *Library) initializeIndexes() error {
 		`CREATE TRIGGER IF NOT EXISTS index_asset_update AFTER UPDATE OF primary_hash,trashed_at ON assets BEGIN
  INSERT OR IGNORE INTO dino_dirty VALUES(old.primary_hash); INSERT OR IGNORE INTO dino_dirty VALUES(new.primary_hash); END`,
 		`CREATE TRIGGER IF NOT EXISTS index_asset_delete AFTER DELETE ON assets BEGIN INSERT OR IGNORE INTO dino_dirty VALUES(old.primary_hash); END`,
+		`CREATE TRIGGER IF NOT EXISTS index_asset_time_insert AFTER INSERT ON assets BEGIN INSERT OR IGNORE INTO asset_time_dirty VALUES(new.id); END`,
+		`CREATE TRIGGER IF NOT EXISTS index_asset_time_update AFTER UPDATE OF captured_at ON assets WHEN old.captured_at!=new.captured_at BEGIN INSERT OR IGNORE INTO asset_time_dirty VALUES(new.id); END`,
+		`CREATE TRIGGER IF NOT EXISTS index_asset_time_delete AFTER DELETE ON assets BEGIN DELETE FROM asset_time_dirty WHERE asset_id=old.id; END`,
 	}
 	for _, q := range triggers {
 		if _, err := l.DB.Exec(q); err != nil {
@@ -104,8 +113,95 @@ INSERT OR IGNORE INTO deletion_sources SELECT h.value,d.id FROM decisions d,json
 INSERT OR IGNORE INTO deletion_pending SELECT h.value,d.id FROM decisions d,json_each(d.detail,'$.ids') h WHERE d.action='purge-request' AND NOT EXISTS(SELECT 1 FROM decisions c WHERE c.action='purge-complete' AND json_extract(c.detail,'$.requestId')=d.id);`); err != nil {
 		return err
 	}
+	tzSig := localTimezoneSignature()
+	var savedTZ string
+	if err := l.DB.QueryRow(`SELECT COALESCE((SELECT value FROM catalog_meta WHERE name='asset_times_tz'),'')`).Scan(&savedTZ); err != nil {
+		return err
+	}
+	if savedTZ != tzSig {
+		if _, err := l.DB.Exec(`INSERT OR IGNORE INTO asset_time_dirty SELECT id FROM assets`); err != nil {
+			return err
+		}
+	}
+	if _, err := l.DB.Exec(`INSERT OR IGNORE INTO asset_time_dirty SELECT id FROM assets WHERE NOT EXISTS(SELECT 1 FROM asset_times t WHERE t.asset_id=assets.id)`); err != nil {
+		return err
+	}
+	if err := l.syncAssetTimes(context.Background()); err != nil {
+		return err
+	}
+	if savedTZ != tzSig {
+		if _, err := l.DB.Exec(`INSERT INTO catalog_meta(name,value) VALUES('asset_times_tz',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, tzSig); err != nil {
+			return err
+		}
+	}
 	return l.syncFacets(context.Background())
 }
+
+func localTimezoneSignature() string {
+	jan := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local).Format("-07:00")
+	jul := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local).Format("-07:00")
+	return time.Local.String() + "|" + jan + "|" + jul
+}
+
+func (l *Library) syncAssetTimes(ctx context.Context) error {
+	l.timeMu.Lock()
+	defer l.timeMu.Unlock()
+	var pending bool
+	if err := l.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM asset_time_dirty)`).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	if _, err := l.DB.ExecContext(ctx, `DELETE FROM asset_time_dirty WHERE NOT EXISTS(SELECT 1 FROM assets a WHERE a.id=asset_time_dirty.asset_id)`); err != nil {
+		return err
+	}
+	for {
+		rows, err := l.DB.QueryContext(ctx, `SELECT a.id,a.captured_at FROM asset_time_dirty p JOIN assets a ON a.id=p.asset_id LIMIT 512`)
+		if err != nil {
+			return err
+		}
+		type entry struct{ id, captured string }
+		items := []entry{}
+		for rows.Next() {
+			var e entry
+			if err = rows.Scan(&e.id, &e.captured); err != nil {
+				break
+			}
+			items = append(items, e)
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		tx, err := l.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			utc, day, month := canonicalCaptureTime(item.captured)
+			if _, err = tx.ExecContext(ctx, `INSERT INTO asset_times(asset_id,captured_utc,captured_day,captured_month) VALUES(?,?,?,?)
+ ON CONFLICT(asset_id) DO UPDATE SET captured_utc=excluded.captured_utc,captured_day=excluded.captured_day,captured_month=excluded.captured_month`, item.id, utc, day, month); err != nil {
+				break
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM asset_time_dirty WHERE asset_id=?`, item.id); err != nil {
+				break
+			}
+		}
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+}
+
+func (l *Library) ensureAssetTimes(ctx context.Context) error { return l.syncAssetTimes(ctx) }
 
 func (l *Library) revision(ctx context.Context, name string) (int64, error) {
 	var value int64

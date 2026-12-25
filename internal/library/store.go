@@ -57,6 +57,7 @@ type Library struct {
 	videoHash        string
 	videoWake        chan struct{}
 	facetMu          sync.Mutex
+	timeMu           sync.Mutex
 	cacheMu          sync.Mutex
 	cache            map[string]catalogCache
 	cacheBuilds      sync.Map
@@ -313,7 +314,7 @@ func filesForAsset(q queryer, asset string) ([]File, error) {
 	return out, nil
 }
 
-var assetSelect = `SELECT a.id,a.primary_hash,a.motion_hash,a.captured_at,a.kind,a.favorite,a.trashed_at,
+var assetSelectColumns = `SELECT a.id,a.primary_hash,a.motion_hash,a.captured_at,a.kind,a.favorite,a.trashed_at,
  f.name,f.width,f.height,f.size,f.status,(SELECT count(*) FROM files v WHERE v.asset_id=a.id),
  EXISTS(SELECT 1 FROM deletion_pending p WHERE p.asset_id=a.id),
  CASE WHEN a.kind='video' THEN f.metadata ELSE '{}' END, ` + imageVersionsSQL + `, ` + groupingSQL + `,
@@ -321,8 +322,9 @@ var assetSelect = `SELECT a.id,a.primary_hash,a.motion_hash,a.captured_at,a.kind
  COALESCE((SELECT m.metadata FROM files m WHERE m.hash=a.motion_hash),'{}'),
  (SELECT json_group_array(json_object('id',id,'name',name)) FROM
  (SELECT al.id,al.name FROM album_assets aa JOIN albums al ON al.id=aa.album_id
- WHERE aa.asset_id=a.id ORDER BY al.name COLLATE NOCASE,al.id))
- FROM assets a JOIN files f ON f.hash=a.primary_hash `
+ WHERE aa.asset_id=a.id ORDER BY al.name COLLATE NOCASE,al.id))`
+
+var assetSelect = assetSelectColumns + ` FROM assets a JOIN files f ON f.hash=a.primary_hash `
 
 func scanAsset(row scanner) (a Asset, err error) {
 	var rawMetadata, cover, motionMetadata, albums string

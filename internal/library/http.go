@@ -231,12 +231,21 @@ func (l *Library) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	unfiltered := where == "WHERE a.trashed_at=''"
 	if date != "" {
-		where += " AND (a.captured_at<? OR (a.captured_at=? AND a.id<?))"
-		args = append(args, date, date, id)
+		cursorUTC, _, _ := canonicalCaptureTime(date)
+		where += " AND (t.captured_utc,t.asset_id)<(?,?)"
+		args = append(args, cursorUTC, id)
 	}
 	args = append(args, limit+1)
-	rows, e := l.DB.Query(assetSelect+where+" ORDER BY a.captured_at DESC,a.id DESC LIMIT ?", args...)
+	fromClause := "FROM assets a JOIN files f ON f.hash=a.primary_hash JOIN asset_times t ON t.asset_id=a.id "
+	if unfiltered {
+		fromClause = "FROM asset_times t CROSS JOIN assets a ON a.id=t.asset_id JOIN files f ON f.hash=a.primary_hash "
+	}
+	query := "WITH page AS (SELECT a.id,t.captured_utc " + fromClause + where +
+		" ORDER BY t.captured_utc DESC,t.asset_id DESC LIMIT ?) " +
+		assetSelectColumns + " FROM page p JOIN assets a ON a.id=p.id JOIN files f ON f.hash=a.primary_hash ORDER BY p.captured_utc DESC,p.id DESC"
+	rows, e := l.DB.Query(query, args...)
 	if e != nil {
 		fail(w, 500, e)
 		return
@@ -260,7 +269,8 @@ func (l *Library) list(w http.ResponseWriter, r *http.Request) {
 	if len(items) > limit {
 		items = items[:limit]
 		a := items[len(items)-1]
-		next = a.CapturedAt + "|" + a.ID
+		cursorUTC, _, _ := canonicalCaptureTime(a.CapturedAt)
+		next = cursorUTC + "|" + a.ID
 	}
 	if e = l.addAssetSimilarCounts(r.Context(), items); e != nil {
 		fail(w, 500, e)

@@ -174,7 +174,7 @@ function parseCaptureEpochMs(iso: string): number | null {
   return base + ms;
 }
 
-function captureLocalDay(iso: string): string {
+export function captureLocalDay(iso: string): string {
   const ms = parseCaptureEpochMs(iso);
   if (ms !== null) return formatIsoDayLocal(new Date(ms));
   return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "";
@@ -271,9 +271,11 @@ export function formatCaptureTimeDelta(left: string, right: string): CaptureTime
 }
 
 export function formatShortCaptureTime(iso: string): string {
-  const match = captureTimePattern.exec(iso);
-  if (match) {
-    return `${match[1]} ${match[2].slice(0, 5)}`;
+  const ms = parseCaptureEpochMs(iso);
+  if (ms !== null) {
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
   return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "未知时间";
 }

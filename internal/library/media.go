@@ -100,13 +100,50 @@ func number(m map[string]any, names ...string) int {
 	v, _ := strconv.ParseFloat(tag(m, names...), 64)
 	return int(v)
 }
+const canonicalUTCFormat = "2006-01-02T15:04:05.000000000Z"
+
+// canonicalCaptureTime derives a fixed-width UTC sort key (exact nanosecond order)
+// and local calendar day/month buckets from any stored captured_at string.
+func canonicalCaptureTime(raw string) (utc, day, month string) {
+	raw = strings.TrimSpace(raw)
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		localDay := t.In(time.Local).Format("2006-01-02")
+		return t.UTC().Format(canonicalUTCFormat), localDay, localDay[:7]
+	}
+	if t, err := time.ParseInLocation("2006-01-02", raw, time.Local); err == nil {
+		localDay := t.Format("2006-01-02")
+		return t.UTC().Format(canonicalUTCFormat), localDay, localDay[:7]
+	}
+	if len(raw) >= 10 && raw[4] == '-' && raw[7] == '-' {
+		return raw, raw[:10], raw[:7]
+	}
+	return raw, "", ""
+}
+
 func captureDate(m map[string]any, h Hints) string {
 	loc := time.Local
 	nativeDate := ""
 	if strings.HasPrefix(h.SourceKey, "photokit:") {
 		nativeDate = h.CapturedAt
 	}
-	for _, s := range []string{tag(m, "SubSecDateTimeOriginal"), tag(m, "DateTimeOriginal"), tag(m, "Keys:CreationDate"), nativeDate, tag(m, "QuickTime:CreateDate"), tag(m, "CreateDate"), h.CapturedAt, h.ModifiedAt} {
+	// Embedded EXIF/QuickTime tags keep their recorded capture offset, while
+	// UTC-serialized upload hints (JS toISOString / PhotoKit Date) have no
+	// capture timezone and normalize to the configured local timezone.
+	candidates := []struct {
+		value      string
+		useLocalTZ bool
+	}{
+		{tag(m, "SubSecDateTimeOriginal"), false},
+		{tag(m, "DateTimeOriginal"), false},
+		{tag(m, "Keys:CreationDate"), false},
+		{nativeDate, true},
+		{tag(m, "QuickTime:CreateDate"), false},
+		{tag(m, "CreateDate"), false},
+		{h.CapturedAt, true},
+		{h.ModifiedAt, true},
+	}
+	for _, c := range candidates {
+		s := c.value
 		if s == "" || strings.HasPrefix(s, "0000") {
 			continue
 		}
@@ -115,11 +152,14 @@ func captureDate(m map[string]any, h Hints) string {
 		}
 		for _, format := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999-0700", "2006-01-02 15:04:05.999999999", "2006-01-02"} {
 			if t, e := time.ParseInLocation(format, s, loc); e == nil && t.Year() >= 1900 {
+				if c.useLocalTZ {
+					return t.In(loc).Format(time.RFC3339Nano)
+				}
 				return t.Format(time.RFC3339Nano)
 			}
 		}
 	}
-	return now()
+	return time.Now().In(loc).Format(time.RFC3339Nano)
 }
 func (l *Library) processQueued(parent context.Context, hash string) error {
 	unlock := l.lockUpload(hash)

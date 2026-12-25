@@ -95,6 +95,10 @@ func (l *Library) assetFilter(ctx context.Context, w http.ResponseWriter, q url.
 			return "", nil, false
 		}
 	}
+	if err := l.ensureAssetTimes(ctx); err != nil {
+		fail(w, 500, err)
+		return "", nil, false
+	}
 	if q.Get("camera") != "" || q.Get("lens") != "" || q.Get("cameraMatch") == "missing" || q.Get("lensMatch") == "missing" || q.Get("location") != "" || q.Get("q") != "" {
 		if err := l.ensureFacets(ctx); err != nil {
 			fail(w, 500, err)
@@ -271,7 +275,7 @@ func (l *Library) assetFilter(ctx context.Context, w http.ResponseWriter, q url.
 				if i == 1 {
 					comparison = "<="
 				}
-				column := "substr(" + dates.column + ",1,10)"
+				column := "t.captured_day"
 				if dates.column == "a.created_at" {
 					if i == 1 {
 						parsed = parsed.AddDate(0, 0, 1)
@@ -432,7 +436,7 @@ func (l *Library) timeline(w http.ResponseWriter, r *http.Request) {
 		cacheKey += ":review:" + strconv.FormatInt(review, 10)
 	}
 	value, err := l.cachedCatalog(r.Context(), cacheKey, "library", func() (any, error) {
-		rows, err := l.DB.QueryContext(r.Context(), "SELECT substr(a.captured_at,1,7),count(*) FROM assets a JOIN files f ON f.hash=a.primary_hash "+where+" GROUP BY substr(a.captured_at,1,7) ORDER BY substr(a.captured_at,1,7) DESC", args...)
+		rows, err := l.DB.QueryContext(r.Context(), "SELECT t.captured_month,count(*) FROM assets a JOIN files f ON f.hash=a.primary_hash JOIN asset_times t ON t.asset_id=a.id "+where+" GROUP BY t.captured_month ORDER BY t.captured_month DESC", args...)
 		if err != nil {
 			return nil, err
 		}

@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import {
   buildMediaUrl,
+  captureLocalDay,
   formatDurationClock,
   formatHumanDate,
   orientedDimensions,
@@ -67,9 +68,9 @@ const GROUPING_OPTIONS = [
 ] as const;
 
 export function timelineGroupKey(capturedAt: string, grouping: GridGroupingMode): string {
-  // Use the recorded calendar date, matching the existing day groups rather than converting offsets.
-  if (!/^\d{4}-\d{2}-\d{2}/.test(capturedAt)) return "未知日期";
-  return capturedAt.slice(0, grouping === "year" ? 4 : grouping === "month" ? 7 : 10);
+  const day = captureLocalDay(capturedAt);
+  if (!day) return "未知日期";
+  return day.slice(0, grouping === "year" ? 4 : grouping === "month" ? 7 : 10);
 }
 
 interface GridZoomPreference {

@@ -27,7 +27,7 @@ import {
   Trash2,
   MoreHorizontal,
 } from "lucide-react";
-import { formatByteSize, requestJson } from "./core/client";
+import { captureLocalDay, formatByteSize, requestJson } from "./core/client";
 import {
   clearCompletedUploads,
   enqueueUploadFiles,
@@ -1330,7 +1330,7 @@ function AuraApplication() {
       }
       setGalleryJump({
         id: requestId, assetId: asset.id,
-        date: (items[targetIndex].capturedAt || "").slice(0, 10) || "未知日期",
+        date: captureLocalDay(items[targetIndex].capturedAt || "") || "未知日期",
         viewportTop, highlight: alignAsset || view === "albums", alignAsset,
       });
       updateRoute(() => nextRoute, "push");

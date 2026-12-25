@@ -508,8 +508,8 @@ func (l *Library) commitUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		captured := captureDate(m, h)
-		day := captured[:10]
-		if h.From != "" && day < h.From || h.To != "" && day > h.To {
+		_, day, _ := canonicalCaptureTime(captured)
+		if day != "" && (h.From != "" && day < h.From || h.To != "" && day > h.To) {
 			if path != l.Object(id) {
 				if e = os.Remove(path); e != nil {
 					fail(w, 500, e)

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -34,8 +35,8 @@ const albumSelect = `SELECT al.id,al.name,al.created_at,al.updated_at,
  COALESCE((SELECT a.id FROM decisions d JOIN files f ON f.hash=json_extract(d.detail,'$.hash')
  JOIN assets a ON a.id=f.asset_id JOIN album_assets aa ON aa.asset_id=a.id AND aa.album_id=al.id
  WHERE d.id='album-cover:'||al.id AND d.action='album-cover' AND a.trashed_at=''),
- (SELECT a.id FROM album_assets aa JOIN assets a ON a.id=aa.asset_id
- WHERE aa.album_id=al.id AND a.trashed_at='' ORDER BY a.captured_at DESC,a.id DESC LIMIT 1),'')
+ (SELECT a.id FROM album_assets aa JOIN assets a ON a.id=aa.asset_id JOIN asset_times t ON t.asset_id=a.id
+ WHERE aa.album_id=al.id AND a.trashed_at='' ORDER BY t.captured_utc DESC,a.id DESC LIMIT 1),'')
  ,CASE WHEN g.id IS NULL THEN '' ELSE json_extract(ag.detail,'$.groupId') END
  FROM albums al
  LEFT JOIN decisions ag ON ag.id='album-grouping:'||al.id AND ag.action='album-grouping'
@@ -49,6 +50,9 @@ func scanAlbum(row scanner) (a Album, cover string, err error) {
 }
 
 func (l *Library) Album(id string) (Album, error) {
+	if err := l.ensureAssetTimes(context.Background()); err != nil {
+		return Album{}, err
+	}
 	a, cover, err := scanAlbum(l.DB.QueryRow(albumSelect+"WHERE al.id=?", id))
 	if err == nil && cover != "" {
 		asset, e := l.Asset(cover)
@@ -61,6 +65,9 @@ func (l *Library) Album(id string) (Album, error) {
 }
 
 func (l *Library) readAlbums(query string, args ...any) ([]Album, error) {
+	if err := l.ensureAssetTimes(context.Background()); err != nil {
+		return nil, err
+	}
 	rows, err := l.DB.Query(query, args...)
 	if err != nil {
 		return nil, err

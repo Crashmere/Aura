@@ -22,7 +22,10 @@ func hashBlock(value uint64, block int) uint64 {
 }
 
 func (l *Library) buildDHashIndex(ctx context.Context) (*dhashIndex, error) {
-	rows, err := l.DB.QueryContext(ctx, `SELECT a.id,a.captured_at,f.dhash,f.width,f.height FROM assets a JOIN files f ON f.hash=a.primary_hash WHERE a.trashed_at='' AND f.dhash!='' AND NOT EXISTS(SELECT 1 FROM deletion_hashes p WHERE p.hash=f.hash) ORDER BY a.captured_at DESC,a.id DESC`)
+	if err := l.ensureAssetTimes(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := l.DB.QueryContext(ctx, `SELECT a.id,a.captured_at,f.dhash,f.width,f.height FROM assets a JOIN files f ON f.hash=a.primary_hash JOIN asset_times t ON t.asset_id=a.id WHERE a.trashed_at='' AND f.dhash!='' AND NOT EXISTS(SELECT 1 FROM deletion_hashes p WHERE p.hash=f.hash) ORDER BY t.captured_utc DESC,a.id DESC`)
 	if err != nil {
 		return nil, err
 	}

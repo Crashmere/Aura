@@ -1,3 +1,4 @@
+import { captureLocalDay } from "../../core/client";
 import type { AlbumGroup, AlbumItem, CatalogAsset } from "../../core/types";
 
 export type AlbumSortMode = "default" | "updated" | "name" | "count";
@@ -108,7 +109,7 @@ export function groupAssetsByDay(
   const groups: { key: string; label: string; assets: CatalogAsset[] }[] = [];
   const map = new Map<string, { key: string; label: string; assets: CatalogAsset[] }>();
   for (const asset of assets) {
-    const key = (asset.capturedAt || "").slice(0, 10) || "未知日期";
+    const key = captureLocalDay(asset.capturedAt || "") || "未知日期";
     let bucket = map.get(key);
     if (!bucket) {
       bucket = { key, label: formatPickerDayLabel(key), assets: [] };

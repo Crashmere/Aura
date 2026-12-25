@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestIndexesInitializeLegacyCatalogWithoutRewritingRows(t *testing.T) {
@@ -329,5 +330,91 @@ func TestDHashBlocksPreserveEveryMatch(t *testing.T) {
 		if len(actual) != expected {
 			t.Fatalf("unexpected matches %d", i)
 		}
+	}
+}
+
+func TestCaptureTimeOrderingAndLocalDayGrouping(t *testing.T) {
+	origLocal := time.Local
+	time.Local = time.FixedZone("CST", 8*3600)
+	defer func() { time.Local = origLocal }()
+
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.DB.Close()
+
+	// Mixed +08:00, UTC Z (including cross-midnight local day and subsecond Z vs bare Z), and +01:00.
+	fixtures := []struct {
+		id, hash, name, capturedAt string
+	}{
+		{"00000000000000000000000000000001", fmt.Sprintf("%064x", 1), "IMG_3042.JPG", "2026-12-20T03:06:00.627Z"},      // 2026-12-20 11:06:00.627 +08:00
+		{"00000000000000000000000000000002", fmt.Sprintf("%064x", 2), "IMG_3043.HEIC", "2026-12-20T16:42:47.197+08:00"}, // 2026-12-20 16:42:47.197 +08:00
+		{"00000000000000000000000000000003", fmt.Sprintf("%064x", 3), "IMG_3049.JPG", "2026-12-20T11:10:24.358Z"},      // 2026-12-20 19:10:24.358 +08:00
+		{"00000000000000000000000000000004", fmt.Sprintf("%064x", 4), "SUBSEC_0.JPG", "2026-12-20T11:10:24Z"},          // 2026-12-20 19:10:24.000 +08:00 (must sort AFTER .358Z)
+		{"00000000000000000000000000000005", fmt.Sprintf("%064x", 5), "NEXT_DAY.JPG", "2026-12-20T23:43:05Z"},          // 2026-12-21 07:43:05.000 +08:00
+		{"00000000000000000000000000000006", fmt.Sprintf("%064x", 6), "UK_EVE.HEIC", "2026-12-20T18:00:00+01:00"},      // 2026-12-21 01:00:00.000 +08:00
+	}
+	for _, f := range fixtures {
+		if _, err := l.DB.Exec("INSERT INTO assets(id,primary_hash,captured_at,created_at) VALUES(?,?,?,?)", f.id, f.hash, f.capturedAt, "2026-12-22T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.DB.Exec("INSERT INTO files(hash,asset_id,name,size,mime,captured_at,status,hints,created_at) VALUES(?,?,?,1,'image/jpeg',?,'ready','{}','2026-12-22T00:00:00Z')", f.hash, f.id, f.name, f.capturedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	handler := l.Handler(os.DirFS(l.Root))
+	get := func(path string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Verify strict chronological DESC order across pages of size 2.
+	wantOrder := []string{"NEXT_DAY.JPG", "UK_EVE.HEIC", "IMG_3049.JPG", "SUBSEC_0.JPG", "IMG_3043.HEIC", "IMG_3042.JPG"}
+	gotOrder := []string{}
+	cursor := ""
+	for {
+		path := "/api/assets?limit=2"
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		page := get(path)
+		for _, raw := range page["items"].([]any) {
+			gotOrder = append(gotOrder, raw.(map[string]any)["name"].(string))
+		}
+		cursor = page["next"].(string)
+		if cursor == "" {
+			break
+		}
+	}
+	if fmt.Sprint(gotOrder) != fmt.Sprint(wantOrder) {
+		t.Fatalf("order mismatch: got %v, want %v", gotOrder, wantOrder)
+	}
+
+	// Verify local-day filtering separates 2026-12-20 (4 items) and 2026-12-21 (2 items).
+	day20 := get("/api/assets?from=2026-12-20&to=2026-12-20")["items"].([]any)
+	day21 := get("/api/assets?from=2026-12-21&to=2026-12-21")["items"].([]any)
+	if len(day20) != 4 || len(day21) != 2 {
+		t.Fatalf("local day filter counts: day20=%d day21=%d", len(day20), len(day21))
+	}
+
+	// Verify captureDate normalizes UTC hint to local TZ while keeping explicit EXIF offset.
+	fromHint := captureDate(map[string]any{}, Hints{CapturedAt: "2026-12-20T11:10:24.358Z"})
+	if fromHint != "2026-12-20T19:10:24.358+08:00" {
+		t.Fatalf("hint captureDate = %q", fromHint)
+	}
+	fromExif := captureDate(map[string]any{"Composite:SubSecDateTimeOriginal": "2026:10:11 14:02:49.36+01:00"}, Hints{})
+	if fromExif != "2026-10-11T14:02:49.36+01:00" {
+		t.Fatalf("exif captureDate = %q", fromExif)
 	}
 }
